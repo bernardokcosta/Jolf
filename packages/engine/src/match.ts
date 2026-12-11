@@ -29,6 +29,7 @@ export class JulfError extends Error {
 }
 
 export const MAX_STROKES_PER_HOLE = 10;
+export const HOLES_PER_MATCH = 6;
 export const TURN_TIMEOUT_MS = 30_000;
 export const WATER_STROKE_PENALTY = 1;
 export const XP_BY_PLACE: readonly number[] = [100, 70, 50, 35, 25, 15];
@@ -64,6 +65,8 @@ export interface JulfShotEvent {
   angleRad: number;
   power: number;
   from: Point2;
+  /** Relógio contínuo do buraco (s) no instante da tacada (para varredores sem salto). */
+  sweeperTime0?: number;
   /** Bolas de outros jogadores em jogo no momento da tacada (para re-simular colisões). */
   otherBalls?: { userId: string; pos: Point2 }[];
   outcome: 'rest' | 'holed' | 'water' | 'timeout';
@@ -91,8 +94,10 @@ export interface JulfSnapshot {
   revision: number;
   hostId: string;
   players: JulfPlayer[];
-  /** 0 no lobby; a partir de 1 durante a partida. */
+  /** 0 no lobby; 1..totalHoles durante a partida. */
   holeIndex: number;
+  /** Total de buracos (rodadas) por partida — padrão 6. */
+  totalHoles: number;
   holeSeed: string | null;
   par: number;
   currentPlayerId: string | null;
@@ -183,6 +188,7 @@ export class JulfMatch {
   private lastShot: JulfShotEvent | null = null;
   private shotSeq = 0;
   private botSeq = 0;
+  private holeStartedAt = 0;
   private turnDeadlineAt: number | null = null;
   private finishNotified = false;
 
@@ -268,6 +274,7 @@ export class JulfMatch {
       hostId: this.hostId,
       players: [...this.players.values()].map(clonePlayer),
       holeIndex: this.holeIndex,
+      totalHoles: HOLES_PER_MATCH,
       holeSeed: this.holeIndex > 0 ? `${this.roomId}:hole:${this.holeIndex}` : null,
       par: this.holeIndex > 0 ? this.par : 0,
       currentPlayerId: this.currentPlayerId,
@@ -424,6 +431,7 @@ export class JulfMatch {
 
   private setupHole(index: number, afterUserId: string | null): void {
     this.holeIndex = index;
+    this.holeStartedAt = this.deps.now();
     const seed = `${this.roomId}:hole:${index}`;
     const generated = generateHole(seed, index);
     this.holeData = generated.hole;
@@ -457,13 +465,23 @@ export class JulfMatch {
       this.turnDeadlineAt = this.deps.now() + TURN_TIMEOUT_MS;
       return;
     }
-    // Todos terminaram o buraco: próximo buraco, mantendo a rotação.
-    // Sem ninguém ativo, NÃO avança: a sala esvaziou e será descartada
-    // pelo servidor (senão setupHole/advanceTurn recursam sem fim).
+    // Todos terminaram o buraco: consolida o buraco fechado e avança
+    // (ou encerra automaticamente ao concluir o 6º buraco com XP/ranking!).
     this.currentPlayerId = null;
     this.turnDeadlineAt = null;
     if (this.phase === 'playing' && this.activePlayers().length > 0) {
-      this.setupHole(this.holeIndex + 1, fromUserId);
+      if (this.holeIndex >= HOLES_PER_MATCH) {
+        for (const p of this.players.values()) {
+          if (p.holesCompleted > p.closedHoles) {
+            p.closedHoleStrokes += p.holeStrokes;
+            p.closedHoles = p.holesCompleted;
+          }
+        }
+        this.phase = 'finished';
+        this.notifyFinishIfNeeded();
+      } else {
+        this.setupHole(this.holeIndex + 1, fromUserId);
+      }
     }
   }
 
@@ -481,11 +499,12 @@ export class JulfMatch {
     }
 
     const from: Point2 = { ...p.ball };
+    const sweeperTime0 = Math.max(0, (this.deps.now() - this.holeStartedAt) / 1000);
     // Bolas de outros jogadores já em campo (não no tee intocado) participam de colisão!
     const otherBalls = this.activePlayers()
       .filter((q) => q.userId !== p.userId && q.holeStrokes > 0 && !q.holedHole && !q.pickedUpHole)
       .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
-    const result = simulateShot(this.holeData, from, angleRad, power, otherBalls);
+    const result = simulateShot(this.holeData, from, angleRad, power, otherBalls, sweeperTime0);
     p.holeStrokes++;
     p.strokes++;
     let penalty = 0;
@@ -527,6 +546,7 @@ export class JulfMatch {
       angleRad,
       power,
       from,
+      sweeperTime0,
       ...(otherBalls.length > 0 ? { otherBalls } : {}),
       outcome: result.outcome,
       penaltyStrokes: penalty,

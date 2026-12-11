@@ -3,6 +3,7 @@ import {
   TransportError,
   type JulfCommandBody,
   type JulfHostContextState,
+  type JulfRankingPage,
   type JulfTransport,
 } from './types';
 
@@ -165,9 +166,10 @@ export class VeyvoxBridgeTransport implements JulfTransport {
   }
 
   private apiRequest<T>(
-    endpoint: 'state' | 'command',
+    endpoint: 'state' | 'command' | 'ranking',
     method: 'GET' | 'POST',
     body?: unknown,
+    query?: Record<string, string>,
   ): Promise<T> {
     if (this.disposed) return Promise.reject(new TransportError('Transport disposed', 0));
     const requestId = `req_${this.nextRequestId++}`;
@@ -186,6 +188,7 @@ export class VeyvoxBridgeTransport implements JulfTransport {
         requestId,
         endpoint,
         method,
+        ...(query !== undefined ? { query } : {}),
         ...(body !== undefined ? { body } : {}),
       });
     });
@@ -205,6 +208,13 @@ export class VeyvoxBridgeTransport implements JulfTransport {
 
   sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
     return this.apiRequest<JulfSnapshot>('command', 'POST', body);
+  }
+
+  readRanking(limit: number, offset: number): Promise<JulfRankingPage> {
+    return this.apiRequest<JulfRankingPage>('ranking', 'GET', undefined, {
+      limit: String(limit),
+      offset: String(offset),
+    });
   }
 
   onInvalidated(listener: () => void): () => void {

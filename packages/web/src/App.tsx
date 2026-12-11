@@ -1,121 +1,27 @@
-import { computeStandings, generateHole, JULF_MAX_PLAYERS } from '@julf/engine';
+import { computeStandings, generateHole, HOLES_PER_MATCH, JULF_MAX_PLAYERS } from '@julf/engine';
 import { useEffect, useMemo, useState } from 'react';
+import { RankingModal } from './components/RankingModal';
+import { SettingsModal } from './components/SettingsModal';
 import { StandaloneLobby } from './components/StandaloneLobby';
+import { getLanguageDirection, normalizeLanguage } from './i18n/languages';
+import { getTranslations, type TranslationStrings } from './i18n/translations';
+import { syncBackgroundMusic, useJulfPreferences } from './stores/julfPreferences';
 import { useJulfStore } from './stores/julfStore';
 import { GameCanvas } from './three/GameCanvas';
 import { normalizeRoomCode } from './transport/standaloneP2P';
 
-type Locale = 'pt' | 'en';
-
-const STRINGS: Record<Locale, Record<string, string>> = {
-  pt: {
-    loading: 'Carregando…',
-    lobbyTitle: 'Sala do JULF',
-    roomCode: 'Código da sala',
-    copyCode: 'Copiar código',
-    copyLink: 'Copiar link',
-    copied: 'Copiado!',
-    players: 'Jogadores',
-    host: 'ANFITRIÃO',
-    bot: 'BOT',
-    addBot: '+ Adicionar bot',
-    removeBot: 'Remover bot',
-    startMatch: 'Começar partida',
-    needPlayers: 'Adicione um bot ou convide um amigo (mín. 2)',
-    waitingHost: 'Aguardando o anfitrião começar…',
-    joinHint: 'Entre na sala e aguarde o anfitrião.',
-    hole: 'Buraco',
-    par: 'Par',
-    yourTurn: 'Sua vez! Arraste para mirar e solte para bater.',
-    waitTurn: 'Vez de',
-    pull: 'Força',
-    leave: 'Sair',
-    minimize: 'Minimizar',
-    finishMatch: 'Encerrar partida',
-    finished: 'Partida encerrada',
-    winner: 'Vencedor',
-    strokes: 'Tacadas',
-    closedNote: 'Ranking conta só buracos fechados',
-    camOverview: 'Visão geral',
-    camFollow: 'Seguir bola',
-    camHint: 'Botão direito ou Q/E gira câmera · Scroll zoom · Tab visão geral',
-    joinRetry: 'Entrar / tentar de novo',
-    rejoin: 'Voltar à partida',
-    playAgain: 'Voltar ao menu',
-    playersCount: '2–6 jogadores',
-    shotHoled: 'Embocou!',
-    shotWater: 'Caiu na água (+1)',
-    error_not_member: 'Você entrou como espectador. Use “Entrar” na sala.',
-    error_voice: 'Entre no canal de voz para jogar.',
-    error_full: 'Sala cheia (6 jogadores).',
-    error_started: 'A partida já começou.',
-    error_turn: 'Não é a sua vez.',
-    error_already: 'Você já está na sala — recarregando o estado…',
-    error_timeout: 'Não foi possível conectar à sala. Verifique o código.',
-    error_generic: 'Algo deu errado. O estado foi recarregado.',
-  },
-  en: {
-    loading: 'Loading…',
-    lobbyTitle: 'JULF Room',
-    roomCode: 'Room code',
-    copyCode: 'Copy code',
-    copyLink: 'Copy link',
-    copied: 'Copied!',
-    players: 'Players',
-    host: 'HOST',
-    bot: 'BOT',
-    addBot: '+ Add bot',
-    removeBot: 'Remove bot',
-    startMatch: 'Start match',
-    needPlayers: 'Add a bot or invite a friend (min. 2)',
-    waitingHost: 'Waiting for the host to start…',
-    joinHint: 'Join the room and wait for the host.',
-    hole: 'Hole',
-    par: 'Par',
-    yourTurn: 'Your turn! Drag to aim, release to shoot.',
-    waitTurn: 'Turn:',
-    pull: 'Power',
-    leave: 'Leave',
-    minimize: 'Minimize',
-    finishMatch: 'End match',
-    finished: 'Match finished',
-    winner: 'Winner',
-    strokes: 'Strokes',
-    closedNote: 'Ranking counts closed holes only',
-    camOverview: 'Overview',
-    camFollow: 'Follow ball',
-    camHint: 'Right-drag or Q/E to orbit · Scroll to zoom · Tab overview',
-    joinRetry: 'Join / try again',
-    rejoin: 'Return to match',
-    playAgain: 'Back to menu',
-    playersCount: '2–6 players',
-    shotHoled: 'In the hole!',
-    shotWater: 'Water hazard (+1)',
-    error_not_member: 'You joined as a spectator. Use “Join” on the room.',
-    error_voice: 'Join the voice channel to play.',
-    error_full: 'Room full (6 players).',
-    error_started: 'The match already started.',
-    error_turn: 'Not your turn.',
-    error_already: 'You are already in the room — reloading state…',
-    error_timeout: 'Could not connect to the room. Check the room code.',
-    error_generic: 'Something went wrong. State was reloaded.',
-  },
-};
-
 const SEAT_HEX = ['#ffffff', '#ff5e6c', '#4da3ff', '#ffd84d', '#b26bff', '#3ddc97'];
 
-function errorText(t: Record<string, string>, code: string | null): string | null {
+function errorText(t: TranslationStrings, code: string | null): string | null {
   if (!code) return null;
-  if (code.includes('not_member')) return t.error_not_member ?? code;
-  if (code.includes('voice')) return t.error_voice ?? code;
-  if (code.includes('room_full')) return t.error_full ?? code;
-  if (code.includes('already_started')) return t.error_started ?? code;
-  if (code.includes('not_your_turn')) return t.error_turn ?? code;
-  if (code.includes('already_member')) return t.error_already ?? code;
-  if (code.includes('connect_timeout') || code.includes('timed out')) {
-    return t.error_timeout ?? code;
-  }
-  return t.error_generic ?? code;
+  if (code.includes('not_member')) return t.error_not_member;
+  if (code.includes('voice')) return t.error_voice;
+  if (code.includes('room_full')) return t.error_full;
+  if (code.includes('already_started')) return t.error_started;
+  if (code.includes('not_your_turn')) return t.error_turn;
+  if (code.includes('already_member')) return t.error_already;
+  if (code.includes('connect_timeout') || code.includes('timed out')) return t.error_timeout;
+  return t.error_generic;
 }
 
 export function App() {
@@ -132,11 +38,24 @@ export function App() {
   const command = useJulfStore((s) => s.command);
   const toggleCameraMode = useJulfStore((s) => s.toggleCameraMode);
 
-  const [locale, setLocale] = useState<Locale>('pt');
+  const languagePref = useJulfPreferences((s) => s.language);
+  const musicEnabled = useJulfPreferences((s) => s.musicEnabled);
+  const musicVolume = useJulfPreferences((s) => s.musicVolume);
+
+  const isVeyvox = context?.mode === 'veyvox';
+  const effectiveLang = useMemo(() => {
+    if (languagePref !== 'auto') return languagePref;
+    if (context?.locale) return normalizeLanguage(context.locale);
+    return normalizeLanguage(typeof navigator !== 'undefined' ? navigator.language : 'pt-BR');
+  }, [languagePref, context?.locale]);
+  const t = useMemo(() => getTranslations(effectiveLang), [effectiveLang]);
+  const dir = useMemo(() => getLanguageDirection(effectiveLang), [effectiveLang]);
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
   const [shotToast, setShotToast] = useState<string | null>(null);
-  const t = STRINGS[locale];
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [rankingOpen, setRankingOpen] = useState(false);
 
   const initialRoomCode = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -154,16 +73,27 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.lang = locale === 'pt' ? 'pt-BR' : 'en';
-  }, [locale]);
+    document.documentElement.lang = effectiveLang;
+    document.documentElement.dir = dir;
+  }, [effectiveLang, dir]);
 
   useEffect(() => {
     void useJulfStore.getState().init();
   }, []);
 
+  // Sincroniza música de fundo com preferências + primeira interação do usuário
   useEffect(() => {
-    if (context?.locale?.toLowerCase().startsWith('en')) setLocale('en');
-  }, [context?.locale]);
+    const deafened = context?.audio.deafened ?? false;
+    syncBackgroundMusic({ enabled: musicEnabled, volume: musicVolume, deafened });
+    const resume = () =>
+      syncBackgroundMusic({ enabled: musicEnabled, volume: musicVolume, deafened });
+    window.addEventListener('pointerdown', resume, { passive: true });
+    window.addEventListener('keydown', resume, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', resume);
+      window.removeEventListener('keydown', resume);
+    };
+  }, [musicEnabled, musicVolume, context?.audio.deafened]);
 
   // Toast breve quando alguém emboca ou cai na água
   const lastShotId = snapshot?.lastShot?.id ?? null;
@@ -172,11 +102,9 @@ export function App() {
   useEffect(() => {
     if (!lastShotId || !lastShotOutcome) return;
     if (lastShotOutcome !== 'holed' && lastShotOutcome !== 'water') return;
-    const shooterName =
-      snapshot?.players.find((p) => p.userId === lastShotUserId)?.name ?? '';
-    const label = (lastShotOutcome === 'holed' ? t.shotHoled : t.shotWater) ?? '';
-    if (!label) return;
-    setShotToast(shooterName ? `${shooterName}: ${label}` : label);
+    const shooterName = snapshot?.players.find((p) => p.userId === lastShotUserId)?.name ?? '';
+    const label = lastShotOutcome === 'holed' ? t.shotHoled : t.shotWater;
+    setShotToast(shooterName ? `${shooterName} · ${label}` : label);
     const timer = window.setTimeout(() => setShotToast(null), 2600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,16 +112,20 @@ export function App() {
 
   if (standaloneMenu && !snapshot) {
     return (
-      <StandaloneLobby
-        locale={locale}
-        onToggleLocale={() => setLocale(locale === 'pt' ? 'en' : 'pt')}
-        initialRoomCode={initialRoomCode}
-        disconnectNotice={disconnectNotice}
-        connecting={connecting}
-        error={errorText(t, error)}
-        onCreateRoom={(name) => void useJulfStore.getState().createStandaloneRoom(name)}
-        onJoinRoom={(name, code) => void useJulfStore.getState().joinStandaloneRoom(name, code)}
-      />
+      <>
+        <StandaloneLobby
+          initialRoomCode={initialRoomCode}
+          disconnectNotice={disconnectNotice}
+          connecting={connecting}
+          error={errorText(t, error)}
+          onCreateRoom={(name) => void useJulfStore.getState().createStandaloneRoom(name)}
+          onJoinRoom={(name, code) => void useJulfStore.getState().joinStandaloneRoom(name, code)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        {settingsOpen && (
+          <SettingsModal t={t} isVeyvox={false} onClose={() => setSettingsOpen(false)} />
+        )}
+      </>
     );
   }
 
@@ -203,11 +135,13 @@ export function App() {
   const currentPlayerName =
     snapshot?.players.find((p) => p.userId === snapshot.currentPlayerId)?.name ?? '';
   const activePlayers = snapshot ? snapshot.players.filter((p) => !p.left) : [];
+  const totalHoles = snapshot?.totalHoles ?? HOLES_PER_MATCH;
   const canAddBot =
     isHost &&
     snapshot?.phase === 'lobby' &&
     (context?.capabilities.bots ?? false) &&
     activePlayers.length < JULF_MAX_PLAYERS;
+  const canViewRanking = !!context?.capabilities.ranking && !!useJulfStore.getState().transport?.readRanking;
 
   const standings =
     snapshot && snapshot.phase === 'finished' ? computeStandings(snapshot.players) : null;
@@ -229,52 +163,100 @@ export function App() {
     : '';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-surface-primary text-txt-primary">
+    <div
+      lang={effectiveLang}
+      dir={dir}
+      className="relative h-screen w-screen overflow-hidden bg-surface-primary text-txt-primary"
+    >
       {snapshot && snapshot.phase !== 'lobby' && <GameCanvas />}
 
-      {/* Header */}
+      {/* Header (estilo glass do Juno) */}
       <header className="pointer-events-none absolute left-0 right-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 p-3">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <img src="./icon.png" alt="JULF" className="h-9 w-9 shrink-0 rounded-lg shadow" />
-          <div className="rounded-xl border border-white/10 bg-black/55 px-2.5 py-1.5 backdrop-blur-md">
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-black leading-none tracking-wide">JULF</span>
-              {context?.roomCode && (
-                <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wider">
-                  {context.roomCode}
-                </span>
+        <div className="pointer-events-auto flex items-center gap-2.5">
+          <div className="glass flex items-center gap-2.5 rounded-2xl px-3 py-2 shadow-lg">
+            <img src="./icon.png" alt="JULF" className="h-9 w-9 shrink-0 rounded-xl shadow" />
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-black leading-none tracking-wide">JULF</span>
+                {context?.roomCode && (
+                  <span className="rounded-md bg-white/12 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-widest text-accent-primary">
+                    {context.roomCode}
+                  </span>
+                )}
+              </div>
+              {snapshot && snapshot.phase !== 'lobby' && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-txt-secondary">
+                  <span className="font-bold text-white">
+                    {t.hole} {snapshot.holeIndex}/{totalHoles}
+                  </span>
+                  {holeName && <span className="max-w-[140px] truncate opacity-90">· {holeName}</span>}
+                  <span className="rounded bg-white/10 px-1.5 py-0.2 font-semibold">
+                    {t.par} {snapshot.par}
+                  </span>
+                </div>
               )}
             </div>
-            {snapshot && snapshot.phase !== 'lobby' && (
-              <div className="mt-0.5 text-xs text-txt-secondary">
-                {t.hole} {snapshot.holeIndex}
-                {holeName ? ` · ${holeName}` : ''} · {t.par} {snapshot.par}
-              </div>
-            )}
           </div>
+
+          {/* Indicador visual dos 6 buracos */}
+          {snapshot && snapshot.phase === 'playing' && (
+            <div className="glass hidden items-center gap-1 rounded-2xl px-2.5 py-2 shadow-lg md:flex">
+              {Array.from({ length: totalHoles }, (_, i) => {
+                const n = i + 1;
+                const done = n < snapshot.holeIndex;
+                const cur = n === snapshot.holeIndex;
+                return (
+                  <span
+                    key={n}
+                    className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-black transition ${
+                      cur
+                        ? 'bg-accent-primary text-black shadow shadow-accent-primary/40'
+                        : done
+                          ? 'bg-accent-primary/25 text-accent-primary'
+                          : 'bg-white/10 text-white/45'
+                    }`}
+                  >
+                    {done ? '✓' : n}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
 
+        {/* Barra de controles superior direita */}
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
           {snapshot && snapshot.phase === 'playing' && (
             <button
               type="button"
-              className="rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-xs font-bold backdrop-blur-md transition hover:bg-black/75"
+              className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-white/15"
               onClick={toggleCameraMode}
             >
               {cameraMode === 'follow' ? `🗺 ${t.camOverview}` : `🎯 ${t.camFollow}`}
             </button>
           )}
-          <button
-            type="button"
-            className="rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-xs font-bold backdrop-blur-md transition hover:bg-black/75"
-            onClick={() => setLocale(locale === 'pt' ? 'en' : 'pt')}
-          >
-            {locale === 'pt' ? 'EN' : 'PT'}
-          </button>
-          {context?.mode === 'veyvox' && (
+          {canViewRanking && (
             <button
               type="button"
-              className="rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-xs font-bold backdrop-blur-md transition hover:bg-black/75"
+              aria-label={t.ranking}
+              className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+              onClick={() => setRankingOpen(true)}
+            >
+              🏆
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={t.settings}
+            className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+            onClick={() => setSettingsOpen(true)}
+          >
+            ⚙
+          </button>
+          {isVeyvox && (
+            <button
+              type="button"
+              className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-white/15"
               onClick={() => useJulfStore.getState().transport?.minimize()}
             >
               {t.minimize}
@@ -282,7 +264,7 @@ export function App() {
           )}
           <button
             type="button"
-            className="rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-xs font-bold backdrop-blur-md transition hover:bg-red-800/80"
+            className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-rose-600/80"
             onClick={() => {
               void command({ type: 'leave' }).finally(() => {
                 useJulfStore.getState().transport?.leaveRoom();
@@ -296,49 +278,58 @@ export function App() {
 
       {/* Toast de evento de tacada */}
       {shotToast && snapshot?.phase === 'playing' && (
-        <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/75 px-4 py-1.5 text-sm font-black text-accent-primary shadow-xl backdrop-blur-md">
+        <div className="glass-strong pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-full px-5 py-2 text-sm font-black text-accent-primary shadow-2xl">
           {shotToast}
         </div>
       )}
 
-      {/* Placar lateral durante a partida (sempre contido na tela) */}
+      {/* Placar lateral durante a partida */}
       {snapshot && snapshot.phase === 'playing' && (
-        <aside className="absolute right-3 top-16 z-10 w-48 max-w-[calc(100vw-1.5rem)] rounded-xl border border-white/10 bg-black/60 p-2.5 shadow-xl backdrop-blur-md">
-          <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-txt-secondary">
-            {t.players}
+        <aside className="glass absolute right-3 top-20 z-10 w-52 max-w-[calc(100vw-1.5rem)] rounded-2xl p-3 shadow-2xl">
+          <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-txt-secondary">
+            <span>{t.players}</span>
+            <span className="font-mono text-[10px] opacity-80">
+              {snapshot.holeIndex}/{totalHoles}
+            </span>
           </div>
-          <ul className="space-y-1">
-            {snapshot.players.map((p, seat) => (
-              <li
-                key={p.userId}
-                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs ${
-                  snapshot.currentPlayerId === p.userId
-                    ? 'bg-white/20 font-bold'
-                    : 'bg-white/5'
-                } ${p.left ? 'opacity-40' : ''}`}
-              >
-                <span
-                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-black/40"
-                  style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
-                />
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                {p.isBot && (
-                  <span className="rounded bg-white/15 px-1 text-[9px] font-bold">BOT</span>
-                )}
-                <span className="text-[11px] text-txt-secondary">
-                  {p.holedHole ? '✓' : p.pickedUpHole ? '⛳' : ''}
-                </span>
-                <span className="font-mono text-[11px]">
-                  {p.strokes}({p.holeStrokes})
-                </span>
-              </li>
-            ))}
+          <ul className="space-y-1.5">
+            {snapshot.players.map((p, seat) => {
+              const active = snapshot.currentPlayerId === p.userId;
+              return (
+                <li
+                  key={p.userId}
+                  className={`flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs transition ${
+                    active
+                      ? 'border border-accent-primary/55 bg-accent-primary/20 font-bold text-white'
+                      : 'bg-white/5 text-white/90'
+                  } ${p.left ? 'opacity-40' : ''}`}
+                >
+                  <span
+                    className="inline-block h-3 w-3 shrink-0 rounded-full border border-black/40 shadow-sm"
+                    style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  {p.isBot && (
+                    <span className="rounded bg-sky-400/20 px-1 py-0.2 text-[9px] font-bold text-sky-200">
+                      {t.bot}
+                    </span>
+                  )}
+                  <span className="text-[11px]">
+                    {p.holedHole ? '✓' : p.pickedUpHole ? '⛳' : ''}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold">
+                    {p.strokes}
+                    <span className="text-white/55">({p.holeStrokes})</span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
           {isHost && (
             <button
               type="button"
               disabled={pending}
-              className="mt-2.5 w-full rounded-lg bg-red-600/85 px-2 py-1.5 text-xs font-bold text-white transition hover:bg-red-600 disabled:opacity-50"
+              className="mt-3 w-full rounded-xl bg-rose-600/80 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-rose-600 disabled:opacity-50"
               onClick={() => void command({ type: 'finishMatch' })}
             >
               {t.finishMatch}
@@ -347,15 +338,15 @@ export function App() {
         </aside>
       )}
 
-      {/* Rodapé: vez + força + dica de câmera */}
+      {/* Rodapé: força + vez + dica de câmera */}
       {snapshot && snapshot.phase === 'playing' && (
-        <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex flex-col items-center gap-1.5">
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex flex-col items-center gap-2">
           {(() => {
             const mine = snapshot.players.find((p) => p.userId === me);
             return !mine || mine.left ? (
               <button
                 type="button"
-                className="pointer-events-auto rounded-full bg-accent-primary px-4 py-1.5 text-sm font-black text-black"
+                className="pointer-events-auto rounded-full bg-accent-primary px-5 py-2 text-sm font-black text-black shadow-lg"
                 onClick={() => void useJulfStore.getState().join()}
               >
                 {t.rejoin}
@@ -364,10 +355,12 @@ export function App() {
           })()}
 
           {aimPower !== null && (
-            <div className="w-60 max-w-full rounded-xl bg-black/60 px-3 py-2 backdrop-blur-md">
-              <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase">
+            <div className="glass-strong w-64 max-w-full rounded-2xl px-3.5 py-2.5 shadow-xl">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider">
                 <span>{t.pull}</span>
-                <span className="font-mono">{Math.round(aimPower * 100)}%</span>
+                <span className="font-mono text-accent-primary">
+                  {Math.round(aimPower * 100)}%
+                </span>
               </div>
               <div
                 className="h-3 overflow-hidden rounded-full bg-white/15"
@@ -378,7 +371,7 @@ export function App() {
                 aria-label={t.pull}
               >
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-green-400 via-yellow-300 to-red-500"
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500 transition-[width] duration-75"
                   style={{ width: `${Math.round(aimPower * 100)}%` }}
                 />
               </div>
@@ -386,22 +379,23 @@ export function App() {
           )}
 
           <div
-            className={`rounded-full px-4 py-1.5 text-center text-xs font-bold shadow-lg backdrop-blur-md sm:text-sm ${
-              myTurn ? 'bg-accent-primary text-black' : 'bg-black/65 text-white'
+            className={`rounded-full px-5 py-2 text-center text-xs font-bold shadow-xl backdrop-blur-md sm:text-sm ${
+              myTurn
+                ? 'bg-accent-primary text-black shadow-accent-primary/30'
+                : 'glass text-white'
             }`}
           >
             {myTurn ? t.yourTurn : `${t.waitTurn} ${currentPlayerName}…`}
             {snapshot.turnDeadlineAt && (
               <span
-                className={
+                className={`ml-1.5 font-mono ${
                   snapshot.turnDeadlineAt - nowMs < 10_000
                     ? myTurn
-                      ? ' text-red-900'
-                      : ' text-red-400'
-                    : ''
-                }
+                      ? 'text-red-900'
+                      : 'text-rose-400'
+                    : 'opacity-80'
+                }`}
               >
-                {' '}
                 {Math.floor(Math.max(0, snapshot.turnDeadlineAt - nowMs) / 1000 / 60)}:
                 {String(
                   Math.floor((Math.max(0, snapshot.turnDeadlineAt - nowMs) / 1000) % 60),
@@ -410,27 +404,25 @@ export function App() {
             )}
           </div>
 
-          <div className="hidden rounded-full bg-black/45 px-3 py-0.5 text-[11px] text-white/75 backdrop-blur-sm sm:block">
+          <div className="glass hidden rounded-full px-3.5 py-1 text-[11px] text-white/75 sm:block">
             {t.camHint}
           </div>
         </div>
       )}
 
-      {/* Lobby da sala */}
+      {/* Lobby da sala (estilo Juno) */}
       {snapshot && snapshot.phase === 'lobby' && (
-        <main className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-gradient-to-b from-[#0b1f2e] via-[#102d3b] to-[#0a1b1f] p-4 pt-16">
-          <div className="w-full max-w-md rounded-3xl border border-white/10 bg-black/50 p-5 shadow-2xl backdrop-blur-md">
-            <img src="./cover.png" alt="JULF" className="mb-3 w-full rounded-2xl shadow" />
-
+        <main className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)] p-4 pt-20">
+          <div className="glass w-full max-w-md rounded-3xl p-6 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h1 className="text-2xl font-black">{t.lobbyTitle}</h1>
-                <p className="text-xs text-txt-secondary">
-                  {activePlayers.length}/{JULF_MAX_PLAYERS} · {t.playersCount}
+                <h1 className="text-2xl font-black tracking-wide">{t.lobbyTitle}</h1>
+                <p className="mt-0.5 text-xs text-txt-secondary">
+                  {t.holesMatch} · {activePlayers.length}/{JULF_MAX_PLAYERS} · {t.playersCount}
                 </p>
               </div>
               {context?.roomCode && (
-                <div className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-right">
+                <div className="rounded-2xl border border-accent-primary/35 bg-accent-primary/10 px-3.5 py-1.5 text-right">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-txt-secondary">
                     {t.roomCode}
                   </div>
@@ -460,25 +452,25 @@ export function App() {
               </div>
             )}
 
-            <ul className="mt-3 space-y-1.5">
+            <ul className="mt-4 space-y-2">
               {snapshot.players.map((p, seat) => (
                 <li
                   key={p.userId}
-                  className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"
+                  className="flex items-center gap-2.5 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm"
                 >
                   <span
-                    className="inline-block h-3 w-3 shrink-0 rounded-full border border-black/40"
+                    className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-black/40 shadow-sm"
                     style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
                   />
-                  <span className="flex-1 truncate font-medium">{p.name}</span>
+                  <span className="flex-1 truncate font-semibold">{p.name}</span>
                   {p.userId === snapshot.hostId && (
-                    <span className="rounded bg-accent-primary px-1.5 py-0.5 text-[10px] font-black text-black">
+                    <span className="rounded-md bg-accent-primary px-2 py-0.5 text-[10px] font-black text-black">
                       {t.host}
                     </span>
                   )}
                   {p.isBot && (
                     <>
-                      <span className="rounded bg-sky-400/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                      <span className="rounded-md bg-sky-400/20 px-2 py-0.5 text-[10px] font-bold text-sky-200">
                         {t.bot}
                       </span>
                       {isHost && (
@@ -486,7 +478,7 @@ export function App() {
                           type="button"
                           disabled={pending}
                           aria-label={t.removeBot}
-                          className="rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-bold text-red-300 hover:bg-red-500/30 disabled:opacity-40"
+                          className="rounded-lg bg-white/10 px-2 py-0.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/30 disabled:opacity-40"
                           onClick={() => void command({ type: 'removeBot', botId: p.userId })}
                         >
                           ×
@@ -502,7 +494,7 @@ export function App() {
               <button
                 type="button"
                 disabled={pending}
-                className="mt-3 w-full rounded-xl border border-dashed border-white/25 bg-white/5 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/15 disabled:opacity-40"
+                className="mt-3 w-full rounded-xl border border-dashed border-white/25 bg-white/5 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15 disabled:opacity-40"
                 onClick={() => void command({ type: 'addBot' })}
               >
                 {t.addBot} ({activePlayers.length}/{JULF_MAX_PLAYERS})
@@ -513,7 +505,7 @@ export function App() {
               <button
                 type="button"
                 disabled={pending || activePlayers.length < 2}
-                className="mt-4 w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg transition hover:brightness-110 disabled:opacity-50"
+                className="mt-4 min-h-[46px] w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg shadow-accent-primary/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
                 onClick={() => void command({ type: 'start' })}
               >
                 {activePlayers.length < 2 ? t.needPlayers : t.startMatch}
@@ -527,52 +519,83 @@ export function App() {
         </main>
       )}
 
-      {/* Fim de partida */}
+      {/* Pódio / Fim de partida (6 buracos + XP/Ranking) */}
       {snapshot && snapshot.phase === 'finished' && standings && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-label={t.finished}
-            className="w-full max-w-md rounded-3xl border border-white/10 bg-black/75 p-6 shadow-2xl backdrop-blur-md"
+            className="glass-strong w-full max-w-md rounded-3xl p-6 shadow-2xl"
           >
-            <h2 className="text-center text-2xl font-black">{t.finished}</h2>
-            {winnerName && (
-              <p className="mt-1 text-center text-accent-primary">
-                {t.winner}: <strong>{winnerName}</strong>
-              </p>
-            )}
-            <p className="mt-1 text-center text-xs text-txt-tertiary">{t.closedNote}</p>
-            <ul className="mt-3 space-y-1.5">
+            <div className="text-center">
+              <div className="mb-1 text-4xl">🏆</div>
+              <h2 className="text-2xl font-black tracking-wide">{t.finished}</h2>
+              {winnerName && (
+                <p className="mt-1 text-sm text-accent-primary">
+                  {t.winner}: <strong>{winnerName}</strong>
+                </p>
+              )}
+              {isVeyvox && (
+                <p className="mt-1 text-xs text-txt-tertiary">{t.closedNote}</p>
+              )}
+            </div>
+
+            <ul className="mt-4 space-y-2">
               {standings.map((s) => {
                 const player = snapshot.players.find((p) => p.userId === s.userId);
                 const seat = snapshot.players.findIndex((p) => p.userId === s.userId);
+                const medal =
+                  s.place === 1 ? '🥇' : s.place === 2 ? '🥈' : s.place === 3 ? '🥉' : (s.place ?? '—');
                 return (
                   <li
                     key={s.userId}
-                    className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2"
+                    className={`flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 ${
+                      s.place === 1
+                        ? 'border border-amber-300/40 bg-amber-400/15'
+                        : 'bg-white/8'
+                    }`}
                   >
-                    <span className="w-8 font-black">{s.place ?? '—'}</span>
+                    <span className="w-8 text-center text-base font-black">{medal}</span>
                     <span
-                      className="inline-block h-3 w-3 rounded-full border border-black/40"
+                      className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-black/40"
                       style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
                     />
-                    <span className="flex-1 truncate">{player?.name ?? s.userId}</span>
-                    <span className="font-mono text-xs">
-                      {s.score} {(t.strokes ?? '').toLowerCase()} · +{s.xp} XP
+                    <span className="min-w-0 flex-1 truncate font-semibold">
+                      {player?.name ?? s.userId}
                     </span>
+                    <span className="font-mono text-xs text-txt-secondary">
+                      {s.score} {t.strokes.toLowerCase()}
+                    </span>
+                    {isVeyvox && (
+                      <span className="rounded-md bg-accent-primary/20 px-1.5 py-0.5 font-mono text-xs font-bold text-accent-primary">
+                        +{s.xp} XP
+                      </span>
+                    )}
                   </li>
                 );
               })}
             </ul>
-            {(context?.mode === 'local' || context?.mode === 'standalone') && (
-              <button
-                type="button"
-                className="mt-4 w-full rounded-xl bg-accent-primary px-4 py-3 font-black text-black"
-                onClick={() => useJulfStore.getState().transport?.leaveRoom()}
-              >
-                {t.playAgain}
-              </button>
-            )}
+
+            <div className="mt-5 flex gap-2">
+              {canViewRanking && (
+                <button
+                  type="button"
+                  className="flex-1 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/25"
+                  onClick={() => setRankingOpen(true)}
+                >
+                  🏆 {t.ranking}
+                </button>
+              )}
+              {(context?.mode === 'local' || context?.mode === 'standalone') && (
+                <button
+                  type="button"
+                  className="flex-1 rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg transition hover:brightness-110"
+                  onClick={() => useJulfStore.getState().transport?.leaveRoom()}
+                >
+                  {t.playAgain}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -581,9 +604,9 @@ export function App() {
       {(loading || !snapshot) && snapshot?.phase !== 'lobby' && (
         <div
           role="status"
-          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-surface-primary"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)]"
         >
-          <img src="./icon.png" alt="JULF" className="h-24 w-24 rounded-3xl" />
+          <img src="./icon.png" alt="JULF" className="h-24 w-24 rounded-3xl shadow-2xl" />
           <div className="text-3xl font-black tracking-wide">JULF</div>
           <div className="text-sm text-txt-secondary">{t.loading}</div>
         </div>
@@ -591,7 +614,7 @@ export function App() {
       {error && snapshot && (
         <div
           role="alert"
-          className="absolute bottom-3 left-3 z-20 max-w-xs rounded-xl bg-red-900/90 px-3 py-2 text-xs shadow-lg"
+          className="glass-strong absolute bottom-3 left-3 z-20 max-w-xs rounded-xl border-rose-500/40 px-3.5 py-2 text-xs text-rose-200 shadow-lg"
         >
           {errorText(t, error)}
         </div>
@@ -601,16 +624,23 @@ export function App() {
           role="alert"
           className="absolute inset-x-0 bottom-8 z-20 mx-auto flex w-fit flex-col items-center gap-2"
         >
-          <div className="rounded-xl bg-red-900/90 px-4 py-2 text-sm">{errorText(t, error)}</div>
+          <div className="glass-strong rounded-xl border-rose-500/40 px-4 py-2 text-sm text-rose-200">
+            {errorText(t, error)}
+          </div>
           <button
             type="button"
-            className="rounded-xl bg-accent-primary px-4 py-1.5 text-sm font-bold text-black"
+            className="rounded-xl bg-accent-primary px-4 py-2 text-sm font-black text-black"
             onClick={() => void useJulfStore.getState().join()}
           >
             {t.joinRetry}
           </button>
         </div>
       )}
+
+      {settingsOpen && (
+        <SettingsModal t={t} isVeyvox={isVeyvox} onClose={() => setSettingsOpen(false)} />
+      )}
+      {rankingOpen && <RankingModal t={t} onClose={() => setRankingOpen(false)} />}
     </div>
   );
 }

@@ -68,7 +68,14 @@ export function estimateLastShotAnimMs(snap: JulfSnapshot): number {
   const shot = snap.lastShot;
   if (!shot || !snap.holeSeed || shot.holeIndex !== snap.holeIndex) return 900;
   const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
-  const res = simulateShot(hole, shot.from, shot.angleRad, shot.power, shot.otherBalls);
+  const res = simulateShot(
+    hole,
+    shot.from,
+    shot.angleRad,
+    shot.power,
+    shot.otherBalls,
+    shot.sweeperTime0 ?? 0,
+  );
   const animMs = (res.trajectory.length / 60) * 1000;
   return Math.min(3400, Math.max(850, Math.round(animMs) + 600));
 }

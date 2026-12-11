@@ -1,0 +1,178 @@
+import { create } from 'zustand';
+import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
+
+export type LanguagePreference = 'auto' | SupportedLanguage;
+
+const STORAGE_KEY = 'julf-prefs:v1';
+
+interface PersistedPrefs {
+  language: LanguagePreference;
+  musicEnabled: boolean;
+  musicVolume: number;
+  sfxEnabled: boolean;
+  sfxVolume: number;
+}
+
+function loadPrefs(): PersistedPrefs {
+  const defaults: PersistedPrefs = {
+    language: 'auto',
+    musicEnabled: true,
+    musicVolume: 0.7,
+    sfxEnabled: true,
+    sfxVolume: 0.8,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<PersistedPrefs>;
+    const lang =
+      parsed.language === 'auto' || isSupportedLanguage(parsed.language)
+        ? parsed.language
+        : 'auto';
+    return {
+      language: lang,
+      musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : defaults.musicEnabled,
+      musicVolume:
+        typeof parsed.musicVolume === 'number' && Number.isFinite(parsed.musicVolume)
+          ? Math.max(0, Math.min(1, parsed.musicVolume))
+          : defaults.musicVolume,
+      sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : defaults.sfxEnabled,
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)
+          ? Math.max(0, Math.min(1, parsed.sfxVolume))
+          : defaults.sfxVolume,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function savePrefs(p: PersistedPrefs): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+  } catch {
+    /* ignore blocked storage */
+  }
+}
+
+interface JulfPreferencesState extends PersistedPrefs {
+  setLanguage: (lang: LanguagePreference) => void;
+  setMusicEnabled: (enabled: boolean) => void;
+  setMusicVolume: (vol: number) => void;
+  setSfxEnabled: (enabled: boolean) => void;
+  setSfxVolume: (vol: number) => void;
+}
+
+const initial = loadPrefs();
+
+export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
+  const persist = () => {
+    const s = get();
+    savePrefs({
+      language: s.language,
+      musicEnabled: s.musicEnabled,
+      musicVolume: s.musicVolume,
+      sfxEnabled: s.sfxEnabled,
+      sfxVolume: s.sfxVolume,
+    });
+  };
+  return {
+    ...initial,
+    setLanguage: (language) => {
+      set({ language });
+      persist();
+    },
+    setMusicEnabled: (musicEnabled) => {
+      set({ musicEnabled });
+      persist();
+    },
+    setMusicVolume: (musicVolume) => {
+      set({ musicVolume: Math.max(0, Math.min(1, musicVolume)) });
+      persist();
+    },
+    setSfxEnabled: (sfxEnabled) => {
+      set({ sfxEnabled });
+      persist();
+    },
+    setSfxVolume: (sfxVolume) => {
+      set({ sfxVolume: Math.max(0, Math.min(1, sfxVolume)) });
+      persist();
+    },
+  };
+});
+
+/**
+ * Controlador de música de fundo (`./assets/audio/bgm.mp3`).
+ * Quando o arquivo existir em `packages/web/public/assets/audio/bgm.mp3`,
+ * toca automaticamente em loop após a primeira interação do usuário,
+ * respeitando `musicEnabled`, `musicVolume` e o estado `deafened` do Veyvox.
+ */
+/**
+ * Escalas confortáveis de ganho:
+ * - 100% da música = 20% do volume bruto (som de fundo relaxante, nunca estourado).
+ * - 100% dos efeitos = 30% do volume bruto.
+ */
+const BGM_MAX_GAIN = 0.2;
+const SFX_MAX_GAIN = 0.3;
+
+let bgmEl: HTMLAudioElement | null = null;
+let bgmFailed = false;
+
+export function syncBackgroundMusic(opts: {
+  enabled: boolean;
+  volume: number;
+  deafened?: boolean;
+}): void {
+  if (typeof Audio === 'undefined' || bgmFailed) return;
+  const shouldPlay = opts.enabled && !opts.deafened && opts.volume > 0.001;
+  if (!shouldPlay) {
+    bgmEl?.pause();
+    return;
+  }
+  if (!bgmEl) {
+    bgmEl = new Audio('./assets/audio/bgm.mp3');
+    bgmEl.loop = true;
+    bgmEl.preload = 'none';
+    bgmEl.addEventListener('error', () => {
+      bgmFailed = true;
+      bgmEl?.pause();
+    });
+  }
+  bgmEl.volume = Math.max(0, Math.min(1, opts.volume)) * BGM_MAX_GAIN;
+  if (bgmEl.paused) {
+    try {
+      const p = bgmEl.play() as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') {
+        void p.catch(() => {
+          /* Autoplay bloqueado até o primeiro clique — será retomado na próxima interação. */
+        });
+      }
+    } catch {
+      /* jsdom / ambiente sem suporte a áudio */
+    }
+  }
+}
+
+const SFX_PATHS = {
+  shot: './assets/audio/shot.wav',
+  hole: './assets/audio/hole.wav',
+} as const;
+
+export function playSfx(
+  kind: keyof typeof SFX_PATHS,
+  hostAudio?: { deafened: boolean; sfxVolume: number } | null,
+): void {
+  if (typeof Audio === 'undefined') return;
+  const prefs = useJulfPreferences.getState();
+  if (!prefs.sfxEnabled || hostAudio?.deafened) return;
+  const vol = Math.max(0, Math.min(1, prefs.sfxVolume * (hostAudio?.sfxVolume ?? 1))) * SFX_MAX_GAIN;
+  if (vol <= 0.001) return;
+  try {
+    const el = new Audio(SFX_PATHS[kind]);
+    el.volume = vol;
+    const p = el.play() as Promise<void> | undefined;
+    if (p && typeof p.catch === 'function') void p.catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}

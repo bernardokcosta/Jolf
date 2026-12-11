@@ -11,6 +11,7 @@ import {
 import * as THREE from 'three';
 import { useEffect, useRef } from 'react';
 import { useJulfStore } from '../stores/julfStore';
+import { playSfx } from '../stores/julfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
 
 /**
@@ -39,6 +40,7 @@ interface AnimState {
   userId: string;
   trajectory: Point2[];
   outcome: string;
+  sweeperTime0: number;
   otherTrajectories: Record<string, { trajectory: Point2[]; outcome: string }>;
   startedAt: number;
 }
@@ -62,6 +64,8 @@ export function GameCanvas() {
     sun: THREE.DirectionalLight;
     course: (CourseScene & { hole: Hole; key: string; holeIndex: number; builtAt: number }) | null;
     ballCache: Map<string, Point2>;
+    holedUsers: Set<string>;
+    sweeperClock: number;
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
     preview: THREE.Points;
@@ -140,13 +144,13 @@ export function GameCanvas() {
     preview.frustumCulled = false;
     scene.add(preview);
 
-    // Anel ao redor da bola ativa durante a mira
+    // Anel compacto ao redor da bola ativa durante a mira (nunca atravessa paredes!)
     const aimRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.56, 32),
+      new THREE.RingGeometry(BALL_RADIUS + 0.03, BALL_RADIUS + 0.11, 32),
       new THREE.MeshBasicMaterial({
         color: 0xffe066,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -183,6 +187,8 @@ export function GameCanvas() {
       sun,
       course: null,
       ballCache: new Map(),
+      holedUsers: new Set(),
+      sweeperClock: 0,
       balls: new Map(),
       ballShadows: new Map(),
       preview,
@@ -285,6 +291,8 @@ export function GameCanvas() {
       }
       // Atualiza cache inicial das bolas no tee do buraco novo.
       state.ballCache.clear();
+      state.holedUsers.clear();
+      state.sweeperClock = 0;
       for (const p of snapNow.players) {
         state.ballCache.set(p.userId, { ...hole.tee });
       }
@@ -294,12 +302,14 @@ export function GameCanvas() {
       if (state.anim || state.animQueue.length === 0) return;
       const next = state.animQueue.shift()!;
       if (next.holeIndex !== course.holeIndex) return;
+      const sweeperTime0 = next.sweeperTime0 ?? state.sweeperClock;
       const result = simulateShot(
         course.hole,
         next.from,
         next.angleRad,
         next.power,
         next.otherBalls,
+        sweeperTime0,
       );
       const otherTrajectories: AnimState['otherTrajectories'] = {};
       if (result.otherBalls) {
@@ -312,10 +322,12 @@ export function GameCanvas() {
         userId: next.userId,
         trajectory: result.trajectory,
         outcome: result.outcome,
+        sweeperTime0,
         otherTrajectories,
         startedAt: nowMs,
       };
       spawnBurst(state, next.from, 'sprites/dust_puff.png', 1.6);
+      playSfx('shot', useJulfStore.getState().context?.audio);
     };
 
     const clock = new THREE.Clock();
@@ -378,9 +390,15 @@ export function GameCanvas() {
           const cz = (ws.rect.minZ + ws.rect.maxZ) / 2;
           ws.mesh.position.set(cx + ws.dir.x * (u - len / 2), 0.45, cz + ws.dir.z * (u - len / 2));
         }
-        const animT = state.anim ? Math.max(0, (nowMs - state.anim.startedAt) / 1000) : t;
+        // Relógio contínuo dos varredores: nunca dá salto/reset entre tacadas!
+        if (state.anim) {
+          state.sweeperClock =
+            state.anim.sweeperTime0 + Math.max(0, (nowMs - state.anim.startedAt) / 1000);
+        } else {
+          state.sweeperClock += dt;
+        }
         for (const sw of course.sweepers) {
-          const angle = sw.sweeper.angle0 + sw.sweeper.angularSpeed * animT;
+          const angle = sw.sweeper.angle0 + sw.sweeper.angularSpeed * state.sweeperClock;
           sw.group.rotation.y = -angle;
         }
       }
@@ -406,7 +424,11 @@ export function GameCanvas() {
               if (obEnd) {
                 state.ballCache.set(uid, { ...obEnd });
                 if (ob.outcome === 'water') spawnBurst(state, obEnd, 'sprites/splash.png', 2.2);
-                else if (ob.outcome === 'holed') spawnBurst(state, obEnd, 'sprites/sparkle.png', 2.6);
+                else if (ob.outcome === 'holed') {
+                  state.holedUsers.add(uid);
+                  spawnBurst(state, obEnd, 'sprites/sparkle.png', 2.6);
+                  playSfx('hole', store.context?.audio);
+                }
               }
             }
             state.anim = null;
@@ -414,7 +436,9 @@ export function GameCanvas() {
             if (endPt && done.outcome === 'water') {
               spawnBurst(state, endPt, 'sprites/splash.png', 2.4);
             } else if (endPt && done.outcome === 'holed') {
+              state.holedUsers.add(done.userId);
               spawnBurst(state, endPt, 'sprites/sparkle.png', 2.8);
+              playSfx('hole', store.context?.audio);
             }
             // Se houver outra tacada na fila, começa no próximo ciclo.
             startNextAnim(course, nowMs);
@@ -464,6 +488,7 @@ export function GameCanvas() {
         const queuedUsers = new Set(state.animQueue.map((q) => q.userId));
         if (desiredKey && course.key === desiredKey) {
           for (const p of snap.players) {
+            if (p.holedHole) state.holedUsers.add(p.userId);
             if (p.userId !== animUser && !otherAnimPos.has(p.userId) && !queuedUsers.has(p.userId)) {
               state.ballCache.set(p.userId, { ...p.ball });
             }
@@ -473,14 +498,16 @@ export function GameCanvas() {
         for (const mesh of state.balls.values()) mesh.visible = false;
         for (const sh of state.ballShadows.values()) sh.visible = false;
 
-        const offsetByUser = coincidentOffsets(snap, state.ballCache, animUser);
+        const offsetByUser = coincidentOffsets(snap, state.ballCache, animUser, state.holedUsers);
 
         snap.players.forEach((player, seat) => {
           const { ball, shadow } = ensureBall(state, player.userId, seat);
           const pushedPos = otherAnimPos.get(player.userId) ?? null;
           const isAnimating = (animUser === player.userId && animPos !== null) || pushedPos !== null;
-          // Esconde bola já embocada (depois que a animação termina).
-          if (player.holedHole && !isAnimating && course.key === desiredKey) {
+          // Esconde bola já embocada neste buraco (mesmo enquanto o snapshot já avançou pro próximo buraco!).
+          const alreadyHoled =
+            state.holedUsers.has(player.userId) || (player.holedHole && course.key === desiredKey);
+          if (alreadyHoled && !isAnimating) {
             ball.visible = false;
             shadow.visible = false;
             return;
@@ -832,10 +859,11 @@ function coincidentOffsets(
   snap: JulfSnapshot,
   ballCache: Map<string, Point2>,
   animUser: string | null,
+  holedUsers: Set<string>,
 ): Map<string, [number, number]> {
   const groups = new Map<string, string[]>();
   for (const p of snap.players) {
-    if (p.userId === animUser || p.holedHole) continue;
+    if (p.userId === animUser || p.holedHole || holedUsers.has(p.userId)) continue;
     const pos = ballCache.get(p.userId) ?? p.ball;
     const key = `${pos.x.toFixed(2)},${pos.z.toFixed(2)}`;
     const arr = groups.get(key) ?? [];

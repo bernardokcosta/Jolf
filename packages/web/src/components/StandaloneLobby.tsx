@@ -1,53 +1,42 @@
 import { useState } from 'react';
+import {
+  availableLanguages,
+  getLanguageDirection,
+  normalizeLanguage,
+  type SupportedLanguage,
+} from '../i18n/languages';
+import { getTranslations } from '../i18n/translations';
+import { useJulfPreferences } from '../stores/julfPreferences';
 import { normalizeRoomCode } from '../transport/standaloneP2P';
 
 export interface StandaloneLobbyProps {
-  locale: 'pt' | 'en';
-  onToggleLocale: () => void;
   initialRoomCode: string;
   disconnectNotice: string | null;
   connecting: boolean;
   error: string | null;
   onCreateRoom: (playerName: string) => void;
   onJoinRoom: (playerName: string, roomCode: string) => void;
+  onOpenSettings: () => void;
 }
 
-const COPY = {
-  pt: {
-    subtitle: 'Mini-golfe 3D · 2–6 jogadores ou bots',
-    nickname: 'Seu apelido',
-    nicknamePlaceholder: 'Jogador',
-    createRoom: 'Criar nova sala',
-    connecting: 'Conectando…',
-    orJoin: 'ou entrar com código',
-    codePlaceholder: 'CÓDIGO DA SALA',
-    join: 'Entrar',
-    hint: 'Crie uma sala para jogar com até 6 amigos (por código) ou adicione bots no lobby.',
-  },
-  en: {
-    subtitle: '3D Mini-Golf · 2–6 players or bots',
-    nickname: 'Your nickname',
-    nicknamePlaceholder: 'Player',
-    createRoom: 'Create new room',
-    connecting: 'Connecting…',
-    orJoin: 'or join with code',
-    codePlaceholder: 'ROOM CODE',
-    join: 'Join',
-    hint: 'Create a room to play with up to 6 friends (via room code) or add bots in the lobby.',
-  },
-};
-
 export function StandaloneLobby({
-  locale,
-  onToggleLocale,
   initialRoomCode,
   disconnectNotice,
   connecting,
   error,
   onCreateRoom,
   onJoinRoom,
+  onOpenSettings,
 }: StandaloneLobbyProps) {
-  const t = COPY[locale];
+  const languagePref = useJulfPreferences((s) => s.language);
+  const setLanguage = useJulfPreferences((s) => s.setLanguage);
+  const effectiveLang =
+    languagePref === 'auto'
+      ? normalizeLanguage(typeof navigator !== 'undefined' ? navigator.language : 'pt-BR')
+      : languagePref;
+  const t = getTranslations(effectiveLang);
+  const dir = getLanguageDirection(effectiveLang);
+
   const [name, setName] = useState(() => {
     try {
       return localStorage.getItem('julf-standalone:nickname') || '';
@@ -69,31 +58,50 @@ export function StandaloneLobby({
   const normalized = normalizeRoomCode(roomCode);
 
   return (
-    <div className="relative flex h-screen w-screen items-center justify-center overflow-auto bg-gradient-to-b from-[#0b1f2e] via-[#102d3b] to-[#0a1b1f] p-4 text-txt-primary">
-      <div className="absolute right-4 top-4 z-20">
+    <div
+      lang={effectiveLang}
+      dir={dir}
+      className="relative flex h-full w-full items-center justify-center overflow-auto bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)] px-4 pb-6 pt-16 sm:p-6"
+    >
+      {/* Top-right language selector + audio settings (padrão Juno) */}
+      <div className="absolute right-3 top-3 z-20 flex items-center gap-2 sm:right-4 sm:top-4">
         <button
           type="button"
-          className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-bold backdrop-blur-sm transition hover:bg-white/20"
-          onClick={onToggleLocale}
+          aria-label={t.settings}
+          onClick={onOpenSettings}
+          className="glass flex h-9 w-9 items-center justify-center rounded-xl text-sm transition hover:bg-white/15"
         >
-          {locale === 'pt' ? 'EN' : 'PT'}
+          ⚙
         </button>
+        <div className="w-40 sm:w-52">
+          <select
+            aria-label={t.languageLabel}
+            className="input-standard glass !rounded-xl !py-2 !pl-3 !pr-8 !text-xs !leading-none"
+            value={languagePref}
+            onChange={(e) => setLanguage(e.target.value as 'auto' | SupportedLanguage)}
+          >
+            <option value="auto">{t.autoBrowser}</option>
+            {availableLanguages.map((lang) => (
+              <option key={lang.code} value={lang.code} lang={lang.code}>
+                {lang.nativeName}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/10 bg-black/45 p-6 shadow-2xl backdrop-blur-md">
-        <div className="mb-4 flex flex-col items-center text-center">
-          <img src="./cover.png" alt="JULF" className="mb-3 w-full rounded-2xl shadow-lg" />
-          <div className="flex items-center gap-2">
-            <img src="./icon.png" alt="" className="h-8 w-8 rounded-lg" />
+      <div className="glass relative z-10 w-full max-w-md rounded-3xl p-5 shadow-2xl sm:p-7">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <div className="flex items-center gap-2.5">
+            <img src="./icon.png" alt="" className="h-11 w-11 rounded-2xl shadow-lg" />
             <h1 className="text-3xl font-black tracking-wide">JULF</h1>
           </div>
-          <p className="mt-1 text-xs font-medium text-txt-secondary">{t.subtitle}</p>
         </div>
 
         {disconnectNotice && (
           <div
             role="status"
-            className="mb-3 rounded-xl bg-amber-500/20 px-3 py-2 text-xs text-amber-200"
+            className="mb-4 rounded-xl bg-amber-500/15 px-4 py-3 text-sm text-amber-200"
           >
             {disconnectNotice}
           </div>
@@ -102,15 +110,15 @@ export function StandaloneLobby({
         {error && (
           <div
             role="alert"
-            className="mb-3 rounded-xl bg-rose-500/20 px-3 py-2 text-xs text-rose-200"
+            className="mb-4 rounded-xl bg-rose-500/15 px-4 py-3 text-sm text-rose-200"
           >
             {error}
           </div>
         )}
 
-        <div className="space-y-3.5">
+        <div className="space-y-4">
           <label className="block">
-            <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-txt-secondary">
+            <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-txt-secondary">
               {t.nickname}
             </span>
             <input
@@ -119,25 +127,25 @@ export function StandaloneLobby({
               value={name}
               placeholder={t.nicknamePlaceholder}
               onChange={(e) => saveName(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-white/40 focus:border-accent-primary"
+              className="input-standard"
             />
           </label>
 
           <button
             type="button"
             disabled={connecting}
-            onClick={() => onCreateRoom(name.trim() || (locale === 'pt' ? 'Anfitrião' : 'Host'))}
-            className="w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
+            onClick={() => onCreateRoom(name.trim() || t.host)}
+            className="min-h-[46px] w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg shadow-accent-primary/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
           >
             {connecting ? t.connecting : t.createRoom}
           </button>
 
           <div className="relative flex items-center py-1">
-            <div className="flex-grow border-t border-white/15" />
-            <span className="mx-3 text-[11px] uppercase tracking-wider text-txt-tertiary">
+            <div className="flex-grow border-t border-white/10" />
+            <span className="mx-3 text-xs uppercase tracking-wider text-txt-tertiary">
               {t.orJoin}
             </span>
-            <div className="flex-grow border-t border-white/15" />
+            <div className="flex-grow border-t border-white/10" />
           </div>
 
           <form
@@ -155,18 +163,16 @@ export function StandaloneLobby({
               value={roomCode}
               onChange={(e) => setRoomCode(normalizeRoomCode(e.target.value))}
               placeholder={t.codePlaceholder}
-              className="min-w-0 flex-1 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 text-center font-mono text-sm uppercase tracking-widest text-white outline-none placeholder:text-white/35 focus:border-accent-primary"
+              className="input-standard min-h-[46px] flex-1 text-center font-mono uppercase tracking-widest placeholder:text-white/35"
             />
             <button
               type="submit"
               disabled={connecting || normalized.length < 4}
-              className="shrink-0 rounded-xl bg-white/15 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-white/25 active:scale-[0.98] disabled:opacity-40"
+              className="min-h-[46px] shrink-0 rounded-xl bg-white/15 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/25 active:scale-[0.98] disabled:opacity-40"
             >
               {t.join}
             </button>
           </form>
-
-          <p className="pt-1 text-center text-[11px] text-txt-tertiary">{t.hint}</p>
         </div>
       </div>
     </div>

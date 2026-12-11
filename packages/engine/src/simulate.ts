@@ -158,12 +158,13 @@ export function simulateShot(
   angleRad: number,
   power: number,
   otherBalls?: readonly OtherBallInput[],
+  sweeperTime0 = 0,
 ): ShotResult {
   if (!Number.isFinite(angleRad) || !Number.isFinite(power)) {
     throw new Error('simulateShot: ângulo/potência não finitos');
   }
   if (otherBalls && otherBalls.length > 0) {
-    return simulateMultiBallShot(hole, start, angleRad, power, otherBalls);
+    return simulateMultiBallShot(hole, start, angleRad, power, otherBalls, sweeperTime0);
   }
   const clampedPower = Math.max(0, Math.min(1, power));
   const speed0 = clampedPower * MAX_SHOT_SPEED;
@@ -237,7 +238,7 @@ export function simulateShot(
     for (let sub = 1; sub <= substeps; sub++) {
       pos.x += vel.x * subDt;
       pos.z += vel.z * subDt;
-      const subTime = (step - 1) * SIM_DT + sub * subDt;
+      const subTime = sweeperTime0 + (step - 1) * SIM_DT + sub * subDt;
 
       for (const bumper of hole.bumpers) {
         const dx = pos.x - bumper.pos.x;
@@ -370,6 +371,7 @@ function simulateMultiBallShot(
   angleRad: number,
   power: number,
   otherBalls: readonly OtherBallInput[],
+  sweeperTime0 = 0,
 ): ShotResult {
   const clampedPower = Math.max(0, Math.min(1, power));
   const speed0 = clampedPower * MAX_SHOT_SPEED;
@@ -495,7 +497,7 @@ function simulateMultiBallShot(
     const minBallDist = BALL_RADIUS * 2;
 
     for (let sub = 1; sub <= substeps; sub++) {
-      const subTime = (step - 1) * SIM_DT + sub * subDt;
+      const subTime = sweeperTime0 + (step - 1) * SIM_DT + sub * subDt;
 
       for (const b of balls) {
         if (b.done || !b.touched) continue;

@@ -368,4 +368,28 @@ describe('JulfMatch', () => {
     );
     expect(snap.players).toHaveLength(5);
   });
+
+  it('encerra automaticamente ao terminar os 6 buracos e liquida XP/ranking', () => {
+    const { match, join, finishes } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    expect(snap.totalHoles).toBe(6);
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    // Completa todos os 6 buracos (2 jogadores * 10 tacadas cada por buraco = 120 tacadas).
+    for (let i = 0; i < 120; i++) {
+      if (snap.phase === 'finished') break;
+      const shooter = snap.currentPlayerId!;
+      snap = match.command(
+        { userId: shooter, name: shooter },
+        { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+      );
+    }
+    expect(snap.phase).toBe('finished');
+    expect(snap.holeIndex).toBe(6);
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]).toHaveLength(2);
+    expect(finishes[0]![0]!.holesCompleted).toBe(6);
+    expect(finishes[0]![0]!.xp).toBe(100);
+  });
 });

@@ -39,12 +39,30 @@ export class TransportError extends Error {
 /** Corpo de comando como o cliente monta (gameId + revision inclusos). */
 export type JulfCommandBody = Record<string, unknown>;
 
+export interface JulfRankingEntry {
+  rank: number;
+  userId: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string | null;
+  xp: number;
+  wins?: number;
+  matches?: number;
+}
+
+export interface JulfRankingPage {
+  entries: JulfRankingEntry[];
+  total: number;
+  me?: JulfRankingEntry | null;
+}
+
 export interface JulfTransport {
   readonly mode: 'veyvox' | 'local' | 'standalone';
   ready(): Promise<JulfHostContextState>;
   getContext(): JulfHostContextState | null;
   readState(): Promise<JulfSnapshot>;
   sendCommand(body: JulfCommandBody): Promise<JulfSnapshot>;
+  readRanking?: (limit: number, offset: number) => Promise<JulfRankingPage>;
   onInvalidated(listener: () => void): () => void;
   onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void;
   leaveRoom(): void;

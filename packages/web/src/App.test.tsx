@@ -12,7 +12,7 @@ describe('App', () => {
     });
     expect(document.body.textContent).toContain('JULF');
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain('2–6 jogadores');
+      expect(document.body.textContent).toMatch(/Criar nova sala|Create new room/);
     });
     act(() => root.unmount());
   });

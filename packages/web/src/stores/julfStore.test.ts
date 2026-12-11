@@ -43,6 +43,7 @@ describe('julfStore.join', () => {
         },
       ],
       holeIndex: 1,
+      totalHoles: 6,
       holeSeed: 'r1:hole:1',
       par: 3,
       currentPlayerId: 'me',

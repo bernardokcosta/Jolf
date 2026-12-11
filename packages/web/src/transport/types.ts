@@ -39,15 +39,24 @@ export class TransportError extends Error {
 /** Corpo de comando como o cliente monta (gameId + revision inclusos). */
 export type JulfCommandBody = Record<string, unknown>;
 
+export interface JulfRankingUserProfile {
+  id: string;
+  username: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
+
 export interface JulfRankingEntry {
   rank: number;
-  userId: string;
-  displayName?: string;
-  username?: string;
-  avatarUrl?: string | null;
-  xp: number;
+  user?: JulfRankingUserProfile;
+  userId?: string;
+  nickname?: string | null;
+  displayName?: string | null;
+  username?: string | null;
+  totalXp?: number;
+  xp?: number;
   wins?: number;
-  matches?: number;
+  completedRounds?: number;
 }
 
 export interface JulfRankingPage {

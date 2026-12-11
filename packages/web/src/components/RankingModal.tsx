@@ -64,23 +64,34 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
           <p className="py-8 text-center text-sm text-txt-secondary">{t.rankingEmpty}</p>
         ) : (
           <ul className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-            {page.entries.map((entry) => {
+            {page.entries.map((entry, idx) => {
+              const rank = entry.rank ?? idx + 1;
               const medal =
-                entry.rank === 1 ? '🥇' : entry.rank === 2 ? '🥈' : entry.rank === 3 ? '🥉' : `#${entry.rank}`;
-              const isMe = entry.userId === myId;
+                rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+              const uid = entry.user?.id ?? entry.userId ?? String(idx);
+              const name =
+                entry.nickname ??
+                entry.user?.displayName ??
+                entry.user?.username ??
+                entry.displayName ??
+                entry.username ??
+                uid;
+              const xp = entry.totalXp ?? entry.xp ?? 0;
+              const isMe = uid === myId;
               return (
                 <li
-                  key={entry.userId}
+                  key={uid}
                   className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm ${
                     isMe ? 'border border-accent-primary/50 bg-accent-primary/15' : 'bg-white/5'
                   }`}
                 >
                   <span className="w-8 font-black">{medal}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {entry.displayName ?? entry.username ?? entry.userId}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+                  {typeof entry.wins === 'number' && entry.wins > 0 && (
+                    <span className="text-[11px] text-amber-300/90">🏆 {entry.wins}</span>
+                  )}
                   <span className="font-mono text-xs font-bold text-accent-primary">
-                    {entry.xp} XP
+                    {xp} XP
                   </span>
                 </li>
               );

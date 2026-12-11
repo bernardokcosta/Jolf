@@ -3,12 +3,13 @@ import type { JulfSnapshot } from '@julf/engine';
 export const GAME_ID = 'julf';
 
 export interface JulfHostContextState {
-  mode: 'veyvox' | 'local';
+  mode: 'veyvox' | 'local' | 'standalone';
   userId: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
   roomId: string;
+  roomCode?: string;
   channelId: string;
   spaceId: string;
   locale: string;
@@ -39,7 +40,7 @@ export class TransportError extends Error {
 export type JulfCommandBody = Record<string, unknown>;
 
 export interface JulfTransport {
-  readonly mode: 'veyvox' | 'local';
+  readonly mode: 'veyvox' | 'local' | 'standalone';
   ready(): Promise<JulfHostContextState>;
   getContext(): JulfHostContextState | null;
   readState(): Promise<JulfSnapshot>;

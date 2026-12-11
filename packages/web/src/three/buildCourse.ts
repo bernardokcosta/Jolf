@@ -1,7 +1,9 @@
 import {
+  CELL,
   heightAt,
   SeededRng,
   type Hole,
+  type HoleTheme,
   type Rect,
   type Sweeper,
 } from '@julf/engine';
@@ -9,9 +11,11 @@ import * as THREE from 'three';
 
 /**
  * Constrói a cena 3D de um buraco a partir dos dados da engine.
- * Toda a geometria deriva do Hole (mesma fonte da física): paredes,
- * zonas, patches de altura, ventiladores, bumpers, varredores e cup.
- * Texturas/sprites vêm de public/assets (pacote M0).
+ * - Piso moldado em ilhas/corredores (`hole.floorRects`) com grama xadrez suave.
+ * - 6 temas visuais (meadow, sunset, glacier, desert, candy, night).
+ * - Bordas baixas estilo mini-golfe com trilho superior colorido e postes de quina.
+ * - Bandeira pivoteada no mastro (sem orbitar a origem!) com pano ondulando.
+ * - Árvores, pedras e arbustos 3D low-poly estilizados ao redor da ilha.
  */
 
 const ASSET = (p: string) => `./assets/${p}`;
@@ -41,11 +45,184 @@ function loadTex(path: string, repeatX = 1, repeatY = 1): THREE.Texture {
 }
 
 function stdMat(opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.0, ...opts });
+  return new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02, ...opts });
 }
+
+export interface ThemePalette {
+  skyTop: number;
+  skyBottom: number;
+  fog: number;
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  grassA: number;
+  grassB: number;
+  skirtColor: number;
+  wallTex: string;
+  wallTint: number;
+  railCap: number;
+  railEmissive: number;
+  flagColor: number;
+  treePrimary: number;
+  treeSecondary: number;
+  trunkColor: number;
+  rockColor: number;
+  waterTint: number;
+  cloudColor: number;
+  isNight: boolean;
+}
+
+export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
+  meadow: {
+    skyTop: 0x5ab2ff,
+    skyBottom: 0xd4efff,
+    fog: 0xcbe8ff,
+    sunColor: 0xfff6e0,
+    sunIntensity: 1.9,
+    hemiSky: 0xd8f0ff,
+    hemiGround: 0x4f7f44,
+    grassA: 0x7be06c,
+    grassB: 0x62ca59,
+    skirtColor: 0x8a6443,
+    wallTex: 'textures/wood_planks.png',
+    wallTint: 0xdeb07e,
+    railCap: 0xfff4df,
+    railEmissive: 0x000000,
+    flagColor: 0xff4252,
+    treePrimary: 0x2f9e52,
+    treeSecondary: 0x4bc469,
+    trunkColor: 0x6b4428,
+    rockColor: 0x9aa4ad,
+    waterTint: 0x4ec5ff,
+    cloudColor: 0xffffff,
+    isNight: false,
+  },
+  sunset: {
+    skyTop: 0x5c4b99,
+    skyBottom: 0xffb27d,
+    fog: 0xffc699,
+    sunColor: 0xffc98a,
+    sunIntensity: 2.0,
+    hemiSky: 0xffcfb0,
+    hemiGround: 0x634b42,
+    grassA: 0x6fd17d,
+    grassB: 0x57b86a,
+    skirtColor: 0x995843,
+    wallTex: 'textures/pastel_wall.png',
+    wallTint: 0xffcfb8,
+    railCap: 0xff8a65,
+    railEmissive: 0x1a0700,
+    flagColor: 0xffd54f,
+    treePrimary: 0x2f7d57,
+    treeSecondary: 0xe67e45,
+    trunkColor: 0x59342a,
+    rockColor: 0x9c7b75,
+    waterTint: 0x6cb8e8,
+    cloudColor: 0xffe0cc,
+    isNight: false,
+  },
+  glacier: {
+    skyTop: 0x4f8bd6,
+    skyBottom: 0xdcf4ff,
+    fog: 0xd4f0ff,
+    sunColor: 0xf2faff,
+    sunIntensity: 1.85,
+    hemiSky: 0xe3f6ff,
+    hemiGround: 0x5c8099,
+    grassA: 0x8fe6d8,
+    grassB: 0x72d1c4,
+    skirtColor: 0x6b92b5,
+    wallTex: 'textures/ice_tile.png',
+    wallTint: 0xd6f4ff,
+    railCap: 0xffffff,
+    railEmissive: 0x082030,
+    flagColor: 0xff5a7a,
+    treePrimary: 0x3b8c8c,
+    treeSecondary: 0xc2eff5,
+    trunkColor: 0x594d4a,
+    rockColor: 0x9fb8cc,
+    waterTint: 0x3bb8f5,
+    cloudColor: 0xf5fbff,
+    isNight: false,
+  },
+  desert: {
+    skyTop: 0x5ca4e6,
+    skyBottom: 0xfce0b0,
+    fog: 0xf7dcb0,
+    sunColor: 0xffe7b3,
+    sunIntensity: 2.1,
+    hemiSky: 0xfff0d1,
+    hemiGround: 0x9c7a49,
+    grassA: 0xa4d169,
+    grassB: 0x8ebd57,
+    skirtColor: 0xc48a52,
+    wallTex: 'textures/sand_tile.png',
+    wallTint: 0xf2c58a,
+    railCap: 0xd97343,
+    railEmissive: 0x000000,
+    flagColor: 0x29b6f6,
+    treePrimary: 0x4b9950,
+    treeSecondary: 0x74b85e,
+    trunkColor: 0x8c5a32,
+    rockColor: 0xc9966b,
+    waterTint: 0x36c7d9,
+    cloudColor: 0xfff7e6,
+    isNight: false,
+  },
+  candy: {
+    skyTop: 0x9c7cff,
+    skyBottom: 0xffd1eb,
+    fog: 0xffd9ef,
+    sunColor: 0xfff5fa,
+    sunIntensity: 1.85,
+    hemiSky: 0xffe6f5,
+    hemiGround: 0x8f6294,
+    grassA: 0x7ef0c4,
+    grassB: 0x64dbb2,
+    skirtColor: 0xd47ca8,
+    wallTex: 'textures/pastel_wall.png',
+    wallTint: 0xffb3d9,
+    railCap: 0xfff3a1,
+    railEmissive: 0x100510,
+    flagColor: 0xff3d8b,
+    treePrimary: 0xff7eb6,
+    treeSecondary: 0x9c7cff,
+    trunkColor: 0x9e6958,
+    rockColor: 0xd6b8e8,
+    waterTint: 0x6ee2ff,
+    cloudColor: 0xfff0f8,
+    isNight: false,
+  },
+  night: {
+    skyTop: 0x131d42,
+    skyBottom: 0x2b3f7a,
+    fog: 0x233568,
+    sunColor: 0xd0e4ff,
+    sunIntensity: 1.75,
+    hemiSky: 0x80a6eb,
+    hemiGround: 0x2b454d,
+    grassA: 0x3da888,
+    grassB: 0x2f8c72,
+    skirtColor: 0x333f63,
+    wallTex: 'textures/stone_wall.png',
+    wallTint: 0x5d6d9e,
+    railCap: 0x45f7d6,
+    railEmissive: 0x1a7a68,
+    flagColor: 0xff528b,
+    treePrimary: 0x277a70,
+    treeSecondary: 0x389c8c,
+    trunkColor: 0x4a3b47,
+    rockColor: 0x5c6d99,
+    waterTint: 0x2994c7,
+    cloudColor: 0x4d63a1,
+    isNight: true,
+  },
+};
 
 export interface CourseScene {
   group: THREE.Group;
+  palette: ThemePalette;
   /** Grupos das hélices (girar em .rotation.y). */
   bladeGroups: THREE.Group[];
   /** Braços dos varredores (girar conforme o relógio da tacada/animação). */
@@ -54,7 +231,10 @@ export interface CourseScene {
   waterTextures: THREE.Texture[];
   /** Faixas de vento decorativas por zona de ventilador. */
   windStreaks: { mesh: THREE.Mesh; rect: Rect; dir: { x: number; z: number }; offset: number }[];
+  /** Grupo da bandeira pivoteado no mastro (posição fixa na borda do cup). */
   flagGroup: THREE.Group | null;
+  /** Malha do pano da bandeira (ondula em torno do mastro). */
+  flagCloth: THREE.Mesh | null;
 }
 
 const SURFACE_TEXTURE: Record<string, string> = {
@@ -73,7 +253,7 @@ function patchHeightAt(hole: Hole, patchIndex: number, x: number, z: number): nu
   );
 }
 
-function buildHeightPatch(hole: Hole, patchIndex: number): THREE.Group {
+function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette): THREE.Group {
   const patch = hole.heights[patchIndex]!;
   const w = patch.rect.maxX - patch.rect.minX;
   const d = patch.rect.maxZ - patch.rect.minZ;
@@ -81,7 +261,6 @@ function buildHeightPatch(hole: Hole, patchIndex: number): THREE.Group {
   const cz = (patch.rect.minZ + patch.rect.maxZ) / 2;
   const group = new THREE.Group();
 
-  // Topo inclinado (plano do patch), levemente elevado p/ não brigar com o chão.
   const topGeo = new THREE.PlaneGeometry(w, d, 4, 4);
   topGeo.rotateX(-Math.PI / 2);
   const pos = topGeo.attributes.position!;
@@ -93,13 +272,15 @@ function buildHeightPatch(hole: Hole, patchIndex: number): THREE.Group {
   topGeo.computeVertexNormals();
   const top = new THREE.Mesh(
     topGeo,
-    stdMat({ map: loadTex('textures/grass_tile.png', w / 4, d / 4) }),
+    stdMat({
+      map: loadTex('textures/grass_tile.png', w / 4, d / 4),
+      color: palette.grassA,
+    }),
   );
   top.position.set(cx, 0, cz);
   top.receiveShadow = true;
   group.add(top);
 
-  // Saia de terra nas 4 bordas, do topo do patch até abaixo do chão vizinho.
   const corners: [number, number][] = [
     [patch.rect.minX, patch.rect.minZ],
     [patch.rect.maxX, patch.rect.minZ],
@@ -121,14 +302,17 @@ function buildHeightPatch(hole: Hole, patchIndex: number): THREE.Group {
   const skirtGeo = new THREE.BufferGeometry();
   skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
   skirtGeo.setIndex(skirtIdx);
-  // UV simples para a textura de terra não deformar a contagem.
   const uv: number[] = [];
   for (let i = 0; i < vi; i++) uv.push((i % 4) * 0.5, i % 4 < 2 ? 1 : 0);
   skirtGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   skirtGeo.computeVertexNormals();
   const skirt = new THREE.Mesh(
     skirtGeo,
-    stdMat({ map: loadTex('textures/dirt_side.png', 2, 1), side: THREE.DoubleSide }),
+    stdMat({
+      map: loadTex('textures/dirt_side.png', 2, 1),
+      color: palette.skirtColor,
+      side: THREE.DoubleSide,
+    }),
   );
   skirt.receiveShadow = true;
   skirt.castShadow = true;
@@ -136,149 +320,452 @@ function buildHeightPatch(hole: Hole, patchIndex: number): THREE.Group {
   return group;
 }
 
-function crossedPlanes(
-  texturePath: string,
-  width: number,
-  height: number,
-): THREE.Group {
-  const group = new THREE.Group();
-  const mat = stdMat({
-    map: loadTex(texturePath),
-    transparent: true,
-    alphaTest: 0.45,
-    side: THREE.DoubleSide,
-  });
-  for (const rotY of [0, Math.PI / 2]) {
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
-    plane.rotation.y = rotY;
-    plane.position.y = height / 2;
-    plane.castShadow = true;
-    group.add(plane);
+/** Árvore pinheiro 3D low-poly estilizada. */
+function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14 * scale, 0.2 * scale, 0.9 * scale, 7),
+    stdMat({ color: palette.trunkColor, roughness: 0.95 }),
+  );
+  trunk.position.y = 0.45 * scale;
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  const layers = [
+    { r: 0.95, h: 1.3, y: 1.3, color: palette.treePrimary },
+    { r: 0.72, h: 1.15, y: 2.0, color: palette.treeSecondary },
+    { r: 0.46, h: 0.95, y: 2.6, color: palette.treePrimary },
+  ];
+  for (const l of layers) {
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(l.r * scale, l.h * scale, 7),
+      stdMat({ color: l.color, roughness: 0.85, flatShading: true }),
+    );
+    cone.position.y = l.y * scale;
+    cone.castShadow = true;
+    cone.receiveShadow = true;
+    g.add(cone);
   }
-  return group;
+  return g;
+}
+
+/** Árvore de copa redonda 3D low-poly estilizada. */
+function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14 * scale, 0.22 * scale, 1.1 * scale, 7),
+    stdMat({ color: palette.trunkColor, roughness: 0.95 }),
+  );
+  trunk.position.y = 0.55 * scale;
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  const crown = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.95 * scale, 0),
+    stdMat({ color: palette.treeSecondary, roughness: 0.82, flatShading: true }),
+  );
+  crown.position.y = 1.65 * scale;
+  crown.castShadow = true;
+  crown.receiveShadow = true;
+  g.add(crown);
+
+  const puff = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.62 * scale, 0),
+    stdMat({ color: palette.treePrimary, roughness: 0.85, flatShading: true }),
+  );
+  puff.position.set(0.45 * scale, 1.35 * scale, 0.3 * scale);
+  puff.castShadow = true;
+  g.add(puff);
+  return g;
+}
+
+/** Pedra estilizada 3D low-poly. */
+function buildRock(palette: ThemePalette, scale: number): THREE.Mesh {
+  const rock = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.55 * scale, 0),
+    stdMat({ color: palette.rockColor, roughness: 0.92, flatShading: true }),
+  );
+  rock.scale.set(1.2, 0.72, 0.95);
+  rock.position.y = 0.3 * scale;
+  rock.castShadow = true;
+  rock.receiveShadow = true;
+  return rock;
+}
+
+/** Nuvem 3D fofinha (aglomerado de esferas suaves). */
+function buildCloud(palette: ThemePalette, scale: number): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    color: palette.cloudColor,
+    roughness: 1,
+    metalness: 0,
+    transparent: true,
+    opacity: palette.isNight ? 0.45 : 0.88,
+  });
+  const puffs: [number, number, number, number][] = [
+    [0, 0, 0, 1.15],
+    [-1.0, -0.15, 0.1, 0.85],
+    [1.05, -0.12, -0.1, 0.9],
+    [0.35, 0.4, 0.25, 0.78],
+  ];
+  for (const [x, y, z, r] of puffs) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r * scale, 12, 10), mat);
+    m.position.set(x * scale, y * scale, z * scale);
+    g.add(m);
+  }
+  return g;
+}
+
+/** Cria uma cúpula de céu com gradiente vertical suave (topo -> horizonte). */
+function buildSkyDome(palette: ThemePalette): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(190, 24, 16);
+  const pos = geo.attributes.position!;
+  const colors = new Float32Array(pos.count * 3);
+  const top = new THREE.Color(palette.skyTop);
+  const bot = new THREE.Color(palette.skyBottom);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = Math.max(0, Math.min(1, (y + 30) / 140));
+    c.copy(bot).lerp(top, Math.pow(t, 0.75));
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  return new THREE.Mesh(geo, mat);
 }
 
 export function buildCourse(hole: Hole): CourseScene {
   const group = new THREE.Group();
+  const palette = THEME_PALETTES[hole.theme ?? 'meadow'];
   const bladeGroups: THREE.Group[] = [];
   const sweepers: CourseScene['sweepers'] = [];
   const waterTextures: THREE.Texture[] = [];
   const windStreaks: CourseScene['windStreaks'] = [];
   let flagGroup: THREE.Group | null = null;
+  let flagCloth: THREE.Mesh | null = null;
 
   const bw = hole.bounds.maxX - hole.bounds.minX;
   const bd = hole.bounds.maxZ - hole.bounds.minZ;
   const bcx = (hole.bounds.minX + hole.bounds.maxX) / 2;
   const bcz = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
 
-  // Ilha: laje com margem de grama ao redor da área jogável.
-  const MARGIN = 3;
-  const slabW = bw + MARGIN * 2;
-  const slabD = bd + MARGIN * 2;
-  const dirtTexSide = loadTex('textures/dirt_side.png', Math.max(slabW, slabD) / 4, 1);
-  const slab = new THREE.Mesh(
-    new THREE.BoxGeometry(slabW, 1.4, slabD),
-    [
-      stdMat({ map: dirtTexSide }),
-      stdMat({ map: dirtTexSide }),
-      stdMat({ map: loadTex('textures/grass_tile.png', slabW / 4, slabD / 4) }),
-      stdMat({ color: 0x5b4632 }),
-      stdMat({ map: dirtTexSide }),
-      stdMat({ map: dirtTexSide }),
-    ],
-  );
-  slab.position.set(bcx, -0.7, bcz);
-  slab.receiveShadow = true;
-  group.add(slab);
+  // Cúpula de céu temática centrada no campo.
+  const skyDome = buildSkyDome(palette);
+  skyDome.position.set(bcx, 0, bcz);
+  group.add(skyDome);
 
-  // Zonas de superfície (desenham sobre o chão; água animada via offset).
+  // Piso moldado por `floorRects` (campos em L, S, ilhas, bifurcações) com grama xadrez suave!
+  const floorRects = hole.floorRects && hole.floorRects.length > 0 ? hole.floorRects : [hole.bounds];
+  const grassTexA = loadTex('textures/grass_tile.png', 1, 1);
+  const grassTexB = loadTex('textures/grass_tile_alt.png', 1, 1);
+  const dirtTexSide = loadTex('textures/dirt_side.png', 1, 1);
+  const matGrassA = stdMat({ map: grassTexA, color: palette.grassA, roughness: 0.88 });
+  const matGrassB = stdMat({ map: grassTexB, color: palette.grassB, roughness: 0.88 });
+  const matSkirt = stdMat({ map: dirtTexSide, color: palette.skirtColor, roughness: 0.95 });
+  const matBottom = stdMat({ color: 0x3b2c1e, roughness: 1 });
+
+  const SLAB_H = 1.6;
+  for (const r of floorRects) {
+    const rw = r.maxX - r.minX;
+    const rd = r.maxZ - r.minZ;
+    const rcx = (r.minX + r.maxX) / 2;
+    const rcz = (r.minZ + r.maxZ) / 2;
+    const checker = (Math.round(r.minX / CELL) + Math.round(r.minZ / CELL)) % 2 === 0;
+    const topMat = checker ? matGrassA : matGrassB;
+    // Dimensões exatas (sem +0.02) eliminam Z-fighting nas costuras entre células!
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(rw, SLAB_H, rd),
+      [matSkirt, matSkirt, topMat, matBottom, matSkirt, matSkirt],
+    );
+    slab.position.set(rcx, -SLAB_H / 2, rcz);
+    slab.receiveShadow = true;
+    slab.castShadow = true;
+    group.add(slab);
+
+    // Base rochosa embaixo da ilha para dar visual flutuante limpo.
+    const under = new THREE.Mesh(
+      new THREE.BoxGeometry(rw * 0.84, 0.85, rd * 0.84),
+      stdMat({ color: palette.skirtColor, roughness: 0.98 }),
+    );
+    under.position.set(rcx, -SLAB_H - 0.425, rcz);
+    group.add(under);
+  }
+
+  // Para arquétipos com vão interno (island / fork), preenche SOMENTE as células
+  // vazias cercadas pelo campo (lagoas/fossos internos) com bacia sólida embaixo —
+  // nunca água flutuando no ar nos cantos externos!
+  if (hole.archetype === 'island' || hole.archetype === 'fork') {
+    const floorSet = new Set<string>();
+    const minCX = Math.round(hole.bounds.minX / CELL);
+    const maxCX = Math.round(hole.bounds.maxX / CELL) - 1;
+    const minCZ = Math.round(hole.bounds.minZ / CELL);
+    const maxCZ = Math.round(hole.bounds.maxZ / CELL) - 1;
+    for (const r of floorRects) {
+      floorSet.add(`${Math.round(r.minX / CELL)},${Math.round(r.minZ / CELL)}`);
+    }
+
+    const hasFloorInDir = (cx: number, cz: number, dx: number, dz: number): boolean => {
+      for (let x = cx + dx, z = cz + dz; x >= minCX && x <= maxCX && z >= minCZ && z <= maxCZ; x += dx, z += dz) {
+        if (floorSet.has(`${x},${z}`)) return true;
+      }
+      return false;
+    };
+
+    const basinCells: { cx: number; cz: number }[] = [];
+    for (let cz = minCZ; cz <= maxCZ; cz++) {
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        if (floorSet.has(`${cx},${cz}`)) continue;
+        // Só coloca lagoa em células realmente entre trechos da ilha (cercadas em X ou em Z).
+        const enclosedX = hasFloorInDir(cx, cz, -1, 0) && hasFloorInDir(cx, cz, 1, 0);
+        const enclosedZ = hasFloorInDir(cx, cz, 0, -1) && hasFloorInDir(cx, cz, 0, 1);
+        if (enclosedX && enclosedZ) {
+          basinCells.push({ cx, cz });
+        } else if (hole.archetype === 'island' && enclosedX) {
+          basinCells.push({ cx, cz });
+        }
+      }
+    }
+
+    if (basinCells.length > 0) {
+      const lakeTex = loadTex('textures/water_tile.png', 1, 1);
+      waterTextures.push(lakeTex);
+      const waterMat = stdMat({
+        map: lakeTex,
+        color: palette.waterTint,
+        roughness: 0.2,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.88,
+      });
+      const basinBedMat = stdMat({ color: palette.skirtColor, roughness: 0.96 });
+      const basinInnerMat = stdMat({ color: 0x1b3c4b, roughness: 0.9 });
+
+      for (const { cx, cz } of basinCells) {
+        const wx = (cx + 0.5) * CELL;
+        const wz = (cz + 0.5) * CELL;
+        // Base sólida da bacia (mesma profundidade da ilha, zero água flutuando!).
+        const bed = new THREE.Mesh(
+          new THREE.BoxGeometry(CELL, SLAB_H - 0.52, CELL),
+          [basinBedMat, basinBedMat, basinInnerMat, matBottom, basinBedMat, basinBedMat],
+        );
+        bed.position.set(wx, -0.52 - (SLAB_H - 0.52) / 2, wz);
+        bed.receiveShadow = true;
+        group.add(bed);
+
+        const waterTop = new THREE.Mesh(new THREE.PlaneGeometry(CELL, CELL), waterMat);
+        waterTop.rotation.x = -Math.PI / 2;
+        waterTop.position.set(wx, -0.42, wz);
+        waterTop.receiveShadow = true;
+        group.add(waterTop);
+      }
+    }
+  }
+
+  // Zonas de superfície (areia, gelo, água) acompanhando a altura do terreno.
   for (const zone of hole.surfaces) {
     const zw = zone.rect.maxX - zone.rect.minX;
     const zd = zone.rect.maxZ - zone.rect.minZ;
+    const zcx = (zone.rect.minX + zone.rect.maxX) / 2;
+    const zcz = (zone.rect.minZ + zone.rect.maxZ) / 2;
+    const zy = heightAt(hole, zcx, zcz);
     const texPath = SURFACE_TEXTURE[zone.surface] ?? 'textures/grass_tile.png';
-    const tex = loadTex(texPath, Math.max(1, zw / 4), Math.max(1, zd / 4));
+    const tex = loadTex(texPath, Math.max(1, zw / 3.5), Math.max(1, zd / 3.5));
     if (zone.surface === 'water') waterTextures.push(tex);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(zw, zd),
-      stdMat({ map: tex, roughness: zone.surface === 'ice' ? 0.35 : 0.92 }),
+      stdMat({
+        map: tex,
+        color: zone.surface === 'water' ? palette.waterTint : 0xffffff,
+        roughness: zone.surface === 'ice' ? 0.2 : zone.surface === 'water' ? 0.18 : 0.95,
+        metalness: zone.surface === 'ice' || zone.surface === 'water' ? 0.12 : 0,
+      }),
     );
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(
-      (zone.rect.minX + zone.rect.maxX) / 2,
-      zone.surface === 'water' ? 0.03 : 0.02,
-      (zone.rect.minZ + zone.rect.maxZ) / 2,
-    );
+    mesh.position.set(zcx, zy + (zone.surface === 'water' ? 0.028 : 0.022), zcz);
     mesh.receiveShadow = true;
     group.add(mesh);
   }
 
   // Patches de altura (rampas/platôs).
-  hole.heights.forEach((_, i) => group.add(buildHeightPatch(hole, i)));
+  hole.heights.forEach((_, i) => group.add(buildHeightPatch(hole, i, palette)));
 
-  // Paredes.
-  const wallMat = stdMat({ map: loadTex('textures/stone_wall.png', 2, 1) });
+  // Paredes estilo trilho de mini-golfe (comprimento exato, altura acompanhando rampas, zero Z-fighting!).
+  const WALL_H = 0.68;
+  const WALL_T = 0.28;
+  const wallMat = stdMat({
+    map: loadTex(palette.wallTex, 2, 1),
+    color: palette.wallTint,
+    roughness: 0.72,
+  });
+  const capMat = stdMat({
+    color: palette.railCap,
+    emissive: palette.railEmissive,
+    roughness: 0.45,
+    metalness: 0.08,
+  });
+
+  const postHeights = new Map<string, { x: number; z: number; minY: number; maxY: number }>();
   for (const wall of hole.walls) {
     const dx = wall.b.x - wall.a.x;
     const dz = wall.b.z - wall.a.z;
     const len = Math.hypot(dx, dz);
     if (len < 1e-6) continue;
-    const baseY = Math.min(heightAt(hole, wall.a.x, wall.a.z), heightAt(hole, wall.b.x, wall.b.z)) - 0.25;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(len + 0.36, 1.5, 0.36), wallMat);
-    mesh.position.set((wall.a.x + wall.b.x) / 2, baseY + 0.75, (wall.a.z + wall.b.z) / 2);
-    mesh.rotation.y = -Math.atan2(dz, dx);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
+    const hA = heightAt(hole, wall.a.x, wall.a.z);
+    const hB = heightAt(hole, wall.b.x, wall.b.z);
+    const minH = Math.min(hA, hB);
+    const maxH = Math.max(hA, hB);
+    const baseY = minH - 0.1;
+    const topY = maxH + WALL_H;
+    const totalH = topY - baseY;
+    const angle = -Math.atan2(dz, dx);
+    const mx = (wall.a.x + wall.b.x) / 2;
+    const mz = (wall.a.z + wall.b.z) / 2;
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(len, totalH, WALL_T), wallMat);
+    body.position.set(mx, baseY + totalH / 2, mz);
+    body.rotation.y = angle;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(len, 0.1, WALL_T + 0.06),
+      capMat,
+    );
+    cap.position.set(mx, topY + 0.05, mz);
+    cap.rotation.y = angle;
+    cap.castShadow = true;
+    cap.receiveShadow = true;
+    group.add(cap);
+
+    for (const pt of [wall.a, wall.b]) {
+      const pk = `${Math.round(pt.x * 4)},${Math.round(pt.z * 4)}`;
+      const existing = postHeights.get(pk);
+      if (existing) {
+        existing.minY = Math.min(existing.minY, baseY);
+        existing.maxY = Math.max(existing.maxY, topY);
+      } else {
+        postHeights.set(pk, { x: pt.x, z: pt.z, minY: baseY, maxY: topY });
+      }
+    }
+
+    // Se for um chanfro 45° de quina (|dx| ≈ |dz| ≈ 1.4), preenche o triângulo
+    // da quina com um bloco sólido e tampa superior — sem triângulo oco feio!
+    if (Math.abs(Math.abs(dx) - 1.4) < 0.2 && Math.abs(Math.abs(dz) - 1.4) < 0.2) {
+      const cxA = Math.round(wall.a.x / CELL) * CELL;
+      const czA = Math.round(wall.a.z / CELL) * CELL;
+      const cxB = Math.round(wall.b.x / CELL) * CELL;
+      const czB = Math.round(wall.b.z / CELL) * CELL;
+      const cornerX = Math.abs(wall.a.x - cxA) < 0.05 ? cxA : cxB;
+      const cornerZ = Math.abs(wall.a.z - czA) < 0.05 ? czA : czB;
+
+      const shape = new THREE.Shape();
+      // THREE.Shape está em XY; ao rotacionar X em +PI/2, Y vira Z (então usamos -z).
+      shape.moveTo(wall.a.x, -wall.a.z);
+      shape.lineTo(wall.b.x, -wall.b.z);
+      shape.lineTo(cornerX, -cornerZ);
+      shape.closePath();
+
+      const wedgeCap = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false }),
+        capMat,
+      );
+      wedgeCap.rotation.x = -Math.PI / 2;
+      wedgeCap.position.y = topY + 0.002;
+      wedgeCap.castShadow = true;
+      wedgeCap.receiveShadow = true;
+      group.add(wedgeCap);
+
+      const wedgeBody = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth: totalH, bevelEnabled: false }),
+        wallMat,
+      );
+      wedgeBody.rotation.x = -Math.PI / 2;
+      wedgeBody.position.y = baseY;
+      wedgeBody.castShadow = true;
+      wedgeBody.receiveShadow = true;
+      group.add(wedgeBody);
+    }
+  }
+
+  for (const postInfo of postHeights.values()) {
+    // Postes 0.04u mais altos que a tampa evitam qualquer Z-fighting nas quinas.
+    const postH = postInfo.maxY - postInfo.minY + 0.14;
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, postH, 10),
+      capMat,
+    );
+    post.position.set(postInfo.x, postInfo.minY + postH / 2, postInfo.z);
+    post.castShadow = true;
+    post.receiveShadow = true;
+    group.add(post);
   }
 
   // Bumpers.
   for (const bumper of hole.bumpers) {
     const y = heightAt(hole, bumper.pos.x, bumper.pos.z);
     const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(bumper.radius, bumper.radius, 0.85, 28),
+      new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
       [
         stdMat({ map: loadTex('textures/bumper_texture.png', 2, 1), roughness: 0.35 }),
-        stdMat({ color: 0xe23b3b, roughness: 0.4 }),
-        stdMat({ color: 0xe23b3b, roughness: 0.4 }),
+        stdMat({ color: 0xff4757, roughness: 0.35, emissive: palette.isNight ? 0x440810 : 0x000000 }),
+        stdMat({ color: 0xff4757, roughness: 0.4 }),
       ],
     );
-    body.position.set(bumper.pos.x, y + 0.425, bumper.pos.z);
+    body.position.set(bumper.pos.x, y + 0.375, bumper.pos.z);
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
     const knob = new THREE.Mesh(
-      new THREE.SphereGeometry(bumper.radius * 0.55, 20, 14),
-      stdMat({ color: 0xfff3f3, roughness: 0.3 }),
+      new THREE.SphereGeometry(bumper.radius * 0.52, 20, 14),
+      stdMat({ color: 0xfff7f7, roughness: 0.25 }),
     );
-    knob.scale.y = 0.55;
-    knob.position.set(bumper.pos.x, y + 0.9, bumper.pos.z);
+    knob.scale.y = 0.5;
+    knob.position.set(bumper.pos.x, y + 0.78, bumper.pos.z);
     knob.castShadow = true;
     group.add(knob);
   }
 
-  // Ventiladores: base + hélice girando + faixas de vento na zona.
+  // Ventiladores: grade de vento embutida no piso (NUNCA atravessa paredes nem
+  // atrapalha células vizinhas) + setas/faixas de vento animadas na direção do sopro.
   for (const fan of hole.fans) {
     const cx = (fan.rect.minX + fan.rect.maxX) / 2;
     const cz = (fan.rect.minZ + fan.rect.maxZ) / 2;
     const cy = heightAt(hole, cx, cz);
+
     const fanGroup = new THREE.Group();
-    fanGroup.position.set(cx, cy, cz);
-    const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.82, 1.0, 0.5, 24),
-      stdMat({ color: 0x54677c, roughness: 0.5, metalness: 0.35 }),
+    fanGroup.position.set(cx, cy + 0.025, cz);
+
+    // Anel metálico rente ao piso
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.68, 0.92, 28),
+      stdMat({ color: 0x4a607a, roughness: 0.4, metalness: 0.45, side: THREE.DoubleSide }),
     );
-    base.position.y = 0.25;
-    base.castShadow = true;
-    fanGroup.add(base);
-    const hub = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.2, 0.2, 0.34, 16),
-      stdMat({ color: 0x9fb4c8, roughness: 0.35, metalness: 0.5 }),
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.012;
+    fanGroup.add(ring);
+
+    // Fundo escuro da turbina
+    const pit = new THREE.Mesh(
+      new THREE.CircleGeometry(0.68, 28),
+      stdMat({ color: 0x162230, roughness: 0.9 }),
     );
-    hub.position.y = 0.6;
-    fanGroup.add(hub);
+    pit.rotation.x = -Math.PI / 2;
+    pit.position.y = 0.004;
+    fanGroup.add(pit);
+
+    // Hélice girando limpa dentro da grade
     const blades = new THREE.Group();
     const bladeMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.65, 1.65),
+      new THREE.PlaneGeometry(1.25, 1.25),
       stdMat({
         map: loadTex('sprites/fan_blades.png'),
         transparent: true,
@@ -288,31 +775,46 @@ export function buildCourse(hole: Hole): CourseScene {
     );
     bladeMesh.rotation.x = -Math.PI / 2;
     blades.add(bladeMesh);
-    blades.position.y = 0.78;
+    blades.position.y = 0.02;
     fanGroup.add(blades);
     bladeGroups.push(blades);
+
+    // Seta indicadora de direção do vento pintada no piso
+    const arrow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.05, 1.05),
+      new THREE.MeshBasicMaterial({
+        map: loadTex('sprites/arrow_chevron.png'),
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
+    arrow.position.set(fan.dir.x * 1.15, 0.03, fan.dir.z * 1.15);
+    fanGroup.add(arrow);
+
     group.add(fanGroup);
 
-    // Faixas de vento deslizando pela zona (animadas no GameCanvas).
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       const streak = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.4, 0.55),
+        new THREE.PlaneGeometry(1.9, 0.42),
         new THREE.MeshBasicMaterial({
           map: loadTex('sprites/wind_streak.png'),
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.72,
           depthWrite: false,
         }),
       );
       streak.rotation.x = -Math.PI / 2;
       streak.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
-      streak.position.set(cx, cy + 0.45, cz);
+      streak.position.set(cx, cy + 0.34, cz);
       group.add(streak);
       windStreaks.push({
         mesh: streak,
         rect: fan.rect,
         dir: fan.dir,
-        offset: i * 0.23,
+        offset: i * 0.25,
       });
     }
   }
@@ -323,136 +825,187 @@ export function buildCourse(hole: Hole): CourseScene {
     const pivot = new THREE.Group();
     pivot.position.set(sweeper.center.x, y, sweeper.center.z);
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.2, 1.0, 14),
-      stdMat({ color: 0xffb03a, roughness: 0.45 }),
+      new THREE.CylinderGeometry(0.16, 0.22, 0.9, 14),
+      stdMat({ color: 0xffb03a, roughness: 0.4 }),
     );
-    post.position.y = 0.5;
+    post.position.y = 0.45;
     post.castShadow = true;
     pivot.add(post);
     const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(sweeper.length, 0.42, 0.3),
-      stdMat({ color: 0xff7847, roughness: 0.5 }),
+      new THREE.BoxGeometry(sweeper.length, 0.36, 0.28),
+      stdMat({ color: 0xff6b3d, roughness: 0.45 }),
     );
-    arm.position.set(sweeper.length / 2, 0.62, 0);
+    arm.position.set(sweeper.length / 2, 0.54, 0);
     arm.castShadow = true;
     pivot.add(arm);
     const tip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 16, 12),
-      stdMat({ color: 0xfff1d6, roughness: 0.35 }),
+      new THREE.SphereGeometry(0.22, 16, 12),
+      stdMat({ color: 0xfff1d6, roughness: 0.3 }),
     );
-    tip.position.set(sweeper.length, 0.62, 0);
+    tip.position.set(sweeper.length, 0.54, 0);
     pivot.add(tip);
     group.add(pivot);
     sweepers.push({ group: pivot, sweeper });
   }
 
-  // Cup + bandeira.
+  // Cup + bandeira (CORRIGIDA: flagGroup posicionado NO cup, pano ondula no eixo local!).
   {
     const cupY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
     const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(hole.cup.radius, hole.cup.radius, 0.06, 28),
-      stdMat({ color: 0xf5f5f5, roughness: 0.4 }),
+      new THREE.CylinderGeometry(hole.cup.radius + 0.06, hole.cup.radius + 0.06, 0.05, 32),
+      stdMat({
+        color: 0xffffff,
+        emissive: palette.isNight ? 0x226655 : 0x000000,
+        roughness: 0.3,
+      }),
     );
-    rim.position.set(hole.cup.pos.x, cupY + 0.03, hole.cup.pos.z);
+    rim.position.set(hole.cup.pos.x, cupY + 0.025, hole.cup.pos.z);
     group.add(rim);
+
     const holeDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(hole.cup.radius * 0.82, hole.cup.radius * 0.82, 0.08, 28),
-      stdMat({ color: 0x050505, roughness: 1 }),
+      new THREE.CylinderGeometry(hole.cup.radius * 0.86, hole.cup.radius * 0.86, 0.065, 32),
+      stdMat({ color: 0x080a0c, roughness: 1 }),
     );
-    holeDisc.position.set(hole.cup.pos.x, cupY + 0.045, hole.cup.pos.z);
+    holeDisc.position.set(hole.cup.pos.x, cupY + 0.035, hole.cup.pos.z);
     group.add(holeDisc);
 
+    // Grupo da bandeira ancorado exatamente no centro do buraco (levanta quando a bola chega perto).
     flagGroup = new THREE.Group();
-    const poleX = hole.cup.pos.x;
-    const poleZ = hole.cup.pos.z - hole.cup.radius - 0.1;
+    flagGroup.position.set(hole.cup.pos.x, cupY, hole.cup.pos.z);
+
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.035, 2.3, 10),
-      stdMat({ color: 0xffffff, roughness: 0.35 }),
+      new THREE.CylinderGeometry(0.032, 0.038, 2.55, 10),
+      stdMat({ color: 0xf7f7f7, roughness: 0.3, metalness: 0.2 }),
     );
-    pole.position.set(poleX, cupY + 1.15, poleZ);
+    pole.position.set(0, 1.275, 0);
     pole.castShadow = true;
     flagGroup.add(pole);
+
+    const finial = new THREE.Mesh(
+      new THREE.SphereGeometry(0.085, 12, 10),
+      stdMat({ color: 0xffd54f, roughness: 0.25, metalness: 0.5 }),
+    );
+    finial.position.set(0, 2.58, 0);
+    flagGroup.add(finial);
+
     const flagGeo = new THREE.BufferGeometry();
     flagGeo.setAttribute(
       'position',
       new THREE.Float32BufferAttribute(
-        [0, 0, 0, 1.05, -0.2, 0, 0, -0.45, 0],
+        [0, 0, 0, 1.15, -0.22, 0, 0, -0.52, 0],
         3,
       ),
     );
     flagGeo.computeVertexNormals();
-    const flag = new THREE.Mesh(
+    flagCloth = new THREE.Mesh(
       flagGeo,
-      stdMat({ color: 0xe23b3b, side: THREE.DoubleSide, roughness: 0.6 }),
+      stdMat({
+        color: palette.flagColor,
+        emissive: palette.isNight ? 0x330816 : 0x000000,
+        side: THREE.DoubleSide,
+        roughness: 0.55,
+      }),
     );
-    flag.position.set(poleX, cupY + 2.28, poleZ);
-    flag.castShadow = true;
-    flagGroup.add(flag);
+    flagCloth.position.set(0, 2.5, 0);
+    flagCloth.castShadow = true;
+    flagGroup.add(flagCloth);
     group.add(flagGroup);
   }
 
-  // Tee: anel branco.
+  // Tee: tapete texturizado + anel suave.
   {
     const teeY = heightAt(hole, hole.tee.x, hole.tee.z);
+    const mat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 0.04, 1.2),
+      stdMat({ map: loadTex('textures/tee_mat.png', 1, 1), roughness: 0.75 }),
+    );
+    mat.position.set(hole.tee.x, teeY + 0.02, hole.tee.z);
+    mat.receiveShadow = true;
+    group.add(mat);
+
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.72, 0.95, 32),
-      stdMat({ color: 0xffffff, roughness: 0.6 }),
+      new THREE.RingGeometry(0.45, 0.56, 28),
+      stdMat({ color: 0xffffff, roughness: 0.5 }),
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(hole.tee.x, teeY + 0.025, hole.tee.z);
+    ring.position.set(hole.tee.x, teeY + 0.045, hole.tee.z);
     group.add(ring);
   }
 
-  // Decorações na margem da ilha (fora da área jogável) + nuvens.
+  // Decorações 3D estilizadas em pequenas ilhotas satélite SEMPRE FORA de hole.bounds
+  // (garante que nunca invadam lagoas internas, pontes ou paredes em nenhuma das 100 fases!).
   const decoRng = new SeededRng(
-    `deco:${hole.tee.x},${hole.tee.z}->${hole.cup.pos.x},${hole.cup.pos.z}:${bw}x${bd}`,
+    `deco3d:${hole.theme ?? 'meadow'}:${hole.tee.x},${hole.tee.z}->${hole.cup.pos.x},${hole.cup.pos.z}`,
   );
-  const decoSprites: [string, number, number][] = [
-    ['sprites/tree_pine.png', 3.0, 4.0],
-    ['sprites/tree_round.png', 2.8, 3.6],
-    ['sprites/bush.png', 1.9, 1.4],
-    ['sprites/flowers.png', 1.5, 1.1],
-    ['sprites/rock.png', 1.7, 1.3],
-  ];
-  for (let i = 0; i < 26; i++) {
-    const [path, w, h] = decoSprites[decoRng.int(0, decoSprites.length - 1)]!;
-    // Ponto na margem: sorteia na borda externa da laje e empurra para dentro.
-    let x = hole.bounds.minX + decoRng.range(-MARGIN + 0.5, bw + MARGIN - 0.5);
-    let z = hole.bounds.minZ + decoRng.range(-MARGIN + 0.5, bd + MARGIN - 0.5);
-    if (x > hole.bounds.minX - 0.4 && x < hole.bounds.maxX + 0.4) {
-      z = decoRng.chance(0.5)
-        ? hole.bounds.minZ - decoRng.range(0.6, MARGIN - 0.5)
-        : hole.bounds.maxZ + decoRng.range(0.6, MARGIN - 0.5);
-    } else if (z > hole.bounds.minZ - 0.4 && z < hole.bounds.maxZ + 0.4) {
-      x = decoRng.chance(0.5)
-        ? hole.bounds.minX - decoRng.range(0.6, MARGIN - 0.5)
-        : hole.bounds.maxX + decoRng.range(0.6, MARGIN - 0.5);
+
+  const isInsideCourseBox = (x: number, z: number, pad: number): boolean =>
+    x >= hole.bounds.minX - pad &&
+    x <= hole.bounds.maxX + pad &&
+    z >= hole.bounds.minZ - pad &&
+    z <= hole.bounds.maxZ + pad;
+
+  const placedIsles: { x: number; z: number; r: number }[] = [];
+  for (let attempt = 0; attempt < 120 && placedIsles.length < 10; attempt++) {
+    const px = decoRng.range(hole.bounds.minX - 9.5, hole.bounds.maxX + 9.5);
+    const pz = decoRng.range(hole.bounds.minZ - 9.5, hole.bounds.maxZ + 9.5);
+    const isleR = decoRng.range(1.1, 1.85);
+    // Nunca dentro do retângulo do campo + margem segura do raio da ilhota!
+    if (isInsideCourseBox(px, pz, isleR + 2.2)) continue;
+    // Também não deixa ilhotas colidirem entre si.
+    if (placedIsles.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + isleR + 1.4)) continue;
+
+    placedIsles.push({ x: px, z: pz, r: isleR });
+    const isle = new THREE.Group();
+    isle.position.set(px, decoRng.range(-0.8, 0.1), pz);
+
+    const isleTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(isleR, isleR * 0.75, 0.75, 7),
+      stdMat({ color: palette.grassB, flatShading: true }),
+    );
+    isleTop.position.y = -0.375;
+    isleTop.receiveShadow = true;
+    isle.add(isleTop);
+
+    const isleBase = new THREE.Mesh(
+      new THREE.ConeGeometry(isleR * 0.72, 1.35, 7),
+      stdMat({ color: palette.skirtColor, flatShading: true }),
+    );
+    isleBase.rotation.x = Math.PI;
+    isleBase.position.y = -1.42;
+    isle.add(isleBase);
+
+    const kind = decoRng.int(0, 2);
+    const s = decoRng.range(0.75, 1.25);
+    if (kind === 0) {
+      const tree = buildPineTree(palette, s);
+      tree.rotation.y = decoRng.range(0, Math.PI * 2);
+      isle.add(tree);
+    } else if (kind === 1) {
+      const tree = buildRoundTree(palette, s);
+      tree.rotation.y = decoRng.range(0, Math.PI * 2);
+      isle.add(tree);
+    } else {
+      const rock = buildRock(palette, s * 1.15);
+      rock.rotation.y = decoRng.range(0, Math.PI * 2);
+      isle.add(rock);
     }
-    const deco = crossedPlanes(path, w, h);
-    deco.position.set(x, 0, z);
-    deco.rotation.y = decoRng.range(0, Math.PI);
-    group.add(deco);
+
+    group.add(isle);
   }
-  for (let i = 0; i < 5; i++) {
-    const cloud = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: loadTex('sprites/cloud.png'),
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      }),
-    );
-    cloud.scale.set(7, 3.4, 1);
-    // Nuvens só fora do campo (anel externo) para não cobrir o cup.
-    const cloudAngle = decoRng.range(0, Math.PI * 2);
-    const cloudRadius = Math.max(bw, bd) * decoRng.range(0.85, 1.3);
+
+  // Nuvens 3D fofinhas no horizonte.
+  for (let i = 0; i < 6; i++) {
+    const cloud = buildCloud(palette, decoRng.range(1.3, 2.2));
+    const angle = (i / 6) * Math.PI * 2 + decoRng.range(-0.3, 0.3);
+    const radius = Math.max(bw, bd) * decoRng.range(0.9, 1.35) + 6;
     cloud.position.set(
-      bcx + Math.cos(cloudAngle) * cloudRadius,
-      decoRng.range(9, 14),
-      bcz + Math.sin(cloudAngle) * cloudRadius * 0.7,
+      bcx + Math.cos(angle) * radius,
+      decoRng.range(8, 15),
+      bcz + Math.sin(angle) * radius,
     );
+    cloud.rotation.y = decoRng.range(0, Math.PI * 2);
     group.add(cloud);
   }
 
-  return { group, bladeGroups, sweepers, waterTextures, windStreaks, flagGroup };
+  return { group, palette, bladeGroups, sweepers, waterTextures, windStreaks, flagGroup, flagCloth };
 }

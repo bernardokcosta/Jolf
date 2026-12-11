@@ -4,6 +4,7 @@ import {
   heightAt,
   simulateShot,
   type Hole,
+  type JulfShotEvent,
   type JulfSnapshot,
   type Point2,
 } from '@julf/engine';
@@ -13,14 +14,16 @@ import { useJulfStore } from '../stores/julfStore';
 import { buildCourse, type CourseScene } from './buildCourse';
 
 /**
- * Cena 3D do buraco + mira + animação das tacadas.
- * A rede não trafega frames: ao chegar um novo lastShot, re-simulamos a
- * tacada localmente (mesma engine determinística) e animamos a trajetória
- * ponto a ponto (60 pontos/s), inclusive ventiladores/varredor no relógio
- * da tacada. O servidor continua autoridade do resultado final.
+ * Cena 3D do buraco + mira + animação fluida sem teleporte + câmera dinâmica.
+ *
+ * - Detecção de `lastShot` direto no loop de render (ANTES de posicionar as
+ *   bolas) elimina qualquer frame de "flick/teleporte" para o destino final.
+ * - Câmera dinâmica segue a bola ativa, dá zoom suave ao mirar/chutar, acompanha
+ *   a bola em movimento, faz pan inicial cup->tee e permite orbitar (botão
+ *   direito ou Q/E), dar zoom (scroll) e alternar para visão geral (Tab/botão).
  */
 
-const SEAT_COLORS = [0xffffff, 0xff6b6b, 0x4da3ff, 0xffd84d, 0xb26bff, 0x3ddc97];
+const SEAT_COLORS = [0xffffff, 0xff5e6c, 0x4da3ff, 0xffd84d, 0xb26bff, 0x3ddc97];
 const SEAT_OFFSETS: [number, number][] = [
   [0, 0],
   [0.34, 0.22],
@@ -29,13 +32,14 @@ const SEAT_OFFSETS: [number, number][] = [
   [-0.34, -0.22],
   [0, 0.42],
 ];
-const MAX_PULL = 10;
+const TRAIL_MAX = 28;
 
 interface AnimState {
   shotId: number;
   userId: string;
   trajectory: Point2[];
   outcome: string;
+  otherTrajectories: Record<string, { trajectory: Point2[]; outcome: string }>;
   startedAt: number;
 }
 
@@ -49,105 +53,161 @@ interface Burst {
 
 export function GameCanvas() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const snapshot = useJulfStore((s) => s.snapshot);
-  const lastShotId = snapshot?.lastShot?.id ?? null;
-  const lastShotHole = snapshot?.lastShot?.holeIndex ?? null;
 
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
-    course: (CourseScene & { hole: Hole; key: string; holeIndex: number }) | null;
-    /** Posições do último snapshot que bateu com o campo desenhado. */
+    hemi: THREE.HemisphereLight;
+    sun: THREE.DirectionalLight;
+    course: (CourseScene & { hole: Hole; key: string; holeIndex: number; builtAt: number }) | null;
     ballCache: Map<string, Point2>;
     balls: Map<string, THREE.Mesh>;
+    ballShadows: Map<string, THREE.Mesh>;
     preview: THREE.Points;
     previewVisible: boolean;
+    aimRing: THREE.Mesh;
+    trail: THREE.Points;
     anim: AnimState | null;
+    animQueue: JulfShotEvent[];
     handledShotId: number;
     aimDirty: boolean;
     aimAngle: number | undefined;
     dragging: boolean;
+    dragStartScreen: { x: number; y: number } | null;
+    dragStartGround: Point2 | null;
+    orbiting: boolean;
+    lastPointerX: number;
+    keysHeld: Set<string>;
     bursts: Burst[];
     disposed: boolean;
-    fitCourse: ((hole: Hole) => void) | null;
-    skyTex: THREE.Texture | null;
+    camTarget: THREE.Vector3;
+    camPos: THREE.Vector3;
+    camYaw: number;
+    camZoom: number;
+    camInitialized: boolean;
+    flagBaseY: number;
   } | null>(null);
 
   const aimState = useRef<{ angleRad: number; power: number } | null>(null);
 
-  // --- montar renderer uma vez --------------------------------------------
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.touchAction = 'none';
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x9fd4ff);
-    new THREE.TextureLoader().load('./assets/sky/skybox_day.png', (tex) => {
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      tex.colorSpace = THREE.SRGBColorSpace;
-      scene.background = tex;
-      if (threeRef.current) threeRef.current.skyTex = tex;
-    });
-    scene.fog = new THREE.Fog(0xcfe8ff, 70, 160);
+    scene.background = new THREE.Color(0x8ed0ff);
+    scene.fog = new THREE.Fog(0xcbe8ff, 55, 145);
 
-    const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
-    camera.position.set(14, 20, 18);
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 400);
+    camera.position.set(14, 16, 16);
     camera.lookAt(0, 0, 0);
 
-    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x6a8f5a, 0.85);
+    const hemi = new THREE.HemisphereLight(0xd8f0ff, 0x4f7f44, 0.95);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+    const sun = new THREE.DirectionalLight(0xfff6e0, 1.9);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
     scene.add(sun);
     scene.add(sun.target);
 
+    // Preview da trajetória de mira
     const previewGeo = new THREE.BufferGeometry();
     previewGeo.setAttribute(
       'position',
       new THREE.Float32BufferAttribute(new Float32Array(3 * 160), 3),
     );
-    const preview = new THREE.Points(
-      previewGeo,
-      new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 0.34,
-        transparent: true,
-        opacity: 0.95,
-        depthTest: true,
-      }),
-    );
+    const previewMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.32,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: true,
+    });
+    const preview = new THREE.Points(previewGeo, previewMat);
     preview.visible = false;
     preview.frustumCulled = false;
     scene.add(preview);
+
+    // Anel ao redor da bola ativa durante a mira
+    const aimRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.56, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe066,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    aimRing.rotation.x = -Math.PI / 2;
+    aimRing.visible = false;
+    scene.add(aimRing);
+
+    // Rastro suave da bola em movimento
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(new Float32Array(3 * TRAIL_MAX), 3),
+    );
+    const trail = new THREE.Points(
+      trailGeo,
+      new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 0.24,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }),
+    );
+    trail.visible = false;
+    trail.frustumCulled = false;
+    scene.add(trail);
 
     const state: NonNullable<typeof threeRef.current> = {
       renderer,
       scene,
       camera,
+      hemi,
+      sun,
       course: null,
+      ballCache: new Map(),
       balls: new Map(),
+      ballShadows: new Map(),
       preview,
       previewVisible: false,
+      aimRing,
+      trail,
       anim: null,
-      handledShotId: 0,
+      animQueue: [],
+      handledShotId: useJulfStore.getState().snapshot?.lastShot?.id ?? 0,
       aimDirty: false,
       aimAngle: undefined,
       dragging: false,
+      dragStartScreen: null,
+      dragStartGround: null,
+      orbiting: false,
+      lastPointerX: 0,
+      keysHeld: new Set(),
       bursts: [],
       disposed: false,
-      fitCourse: null,
-      ballCache: new Map(),
-      skyTex: null,
+      camTarget: new THREE.Vector3(),
+      camPos: new THREE.Vector3(14, 16, 16),
+      camYaw: -0.65,
+      camZoom: 1.0,
+      camInitialized: false,
+      flagBaseY: 0,
     };
     threeRef.current = state;
 
@@ -162,38 +222,32 @@ export function GameCanvas() {
     const observer = new ResizeObserver(resize);
     observer.observe(mount);
 
-    const fitCourse = (hole: Hole) => {
+    const configureLighting = (course: CourseScene, hole: Hole) => {
+      const p = course.palette;
+      scene.background = new THREE.Color(p.skyBottom);
+      hemi.color.setHex(p.hemiSky);
+      hemi.groundColor.setHex(p.hemiGround);
+      sun.color.setHex(p.sunColor);
+      sun.intensity = p.sunIntensity;
+
       const cx = (hole.bounds.minX + hole.bounds.maxX) / 2;
       const cz = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
       const bw = hole.bounds.maxX - hole.bounds.minX;
       const bd = hole.bounds.maxZ - hole.bounds.minZ;
-      const dist = Math.max(bw, bd) * 1.3 + 8;
-      const az = -0.65;
-      const el = 0.92;
-      camera.position.set(
-        cx + Math.sin(az) * Math.cos(el) * dist,
-        Math.sin(el) * dist,
-        cz + Math.cos(az) * Math.cos(el) * dist,
-      );
-      camera.lookAt(cx, 0, cz);
-      sun.position.set(cx + 16, 26, cz + 9);
+      sun.position.set(cx + 18, 28, cz + 12);
       sun.target.position.set(cx, 0, cz);
-      const ext = Math.max(bw, bd) / 2 + 7;
+      const ext = Math.max(bw, bd) * 0.72 + 10;
       const sc = sun.shadow.camera;
       sc.left = -ext;
       sc.right = ext;
       sc.top = ext;
       sc.bottom = -ext;
       sc.near = 1;
-      sc.far = 80;
+      sc.far = 90;
       sc.updateProjectionMatrix();
-      scene.fog = new THREE.Fog(0xcfe8ff, dist * 2.2, dist * 4.5);
+      scene.fog = new THREE.Fog(p.fog, 48, 145);
     };
-    state.fitCourse = fitCourse;
 
-    // Reconstrução dirigida pelo LOOP para o buraco mais recente do
-    // snapshot (sem closures pendentes): só roda sem animação em curso,
-    // então a última tacada anima no campo antigo e só então troca.
     const rebuildTo = (snapNow: JulfSnapshot) => {
       if (!snapNow.holeSeed) return;
       const key = `${snapNow.holeSeed}:${snapNow.holeIndex}`;
@@ -204,110 +258,368 @@ export function GameCanvas() {
       const hole = generateHole(snapNow.holeSeed, snapNow.holeIndex).hole;
       const built = buildCourse(hole);
       scene.add(built.group);
-      state.course = { ...built, hole, key, holeIndex: snapNow.holeIndex };
-      fitCourse(hole);
+      configureLighting(built, hole);
+      const cupY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
+      state.flagBaseY = cupY;
+      state.course = {
+        ...built,
+        hole,
+        key,
+        holeIndex: snapNow.holeIndex,
+        builtAt: performance.now(),
+      };
+      // Orienta a câmera olhando do tee em direção geral ao cup!
+      const dx = hole.cup.pos.x - hole.tee.x;
+      const dz = hole.cup.pos.z - hole.tee.z;
+      state.camYaw = Math.atan2(-dx, -dz) + 0.35;
+      state.camZoom = 1.0;
+      // Começa o pan suave a partir do cup voltando para o tee.
+      state.camTarget.set(hole.cup.pos.x, cupY, hole.cup.pos.z);
+      if (!state.camInitialized) {
+        state.camPos.set(
+          hole.cup.pos.x + Math.sin(state.camYaw) * 14,
+          12,
+          hole.cup.pos.z + Math.cos(state.camYaw) * 14,
+        );
+        state.camInitialized = true;
+      }
+      // Atualiza cache inicial das bolas no tee do buraco novo.
+      state.ballCache.clear();
+      for (const p of snapNow.players) {
+        state.ballCache.set(p.userId, { ...hole.tee });
+      }
+    };
+
+    const startNextAnim = (course: NonNullable<typeof state.course>, nowMs: number) => {
+      if (state.anim || state.animQueue.length === 0) return;
+      const next = state.animQueue.shift()!;
+      if (next.holeIndex !== course.holeIndex) return;
+      const result = simulateShot(
+        course.hole,
+        next.from,
+        next.angleRad,
+        next.power,
+        next.otherBalls,
+      );
+      const otherTrajectories: AnimState['otherTrajectories'] = {};
+      if (result.otherBalls) {
+        for (const [uid, ob] of Object.entries(result.otherBalls)) {
+          otherTrajectories[uid] = { trajectory: ob.trajectory, outcome: ob.outcome };
+        }
+      }
+      state.anim = {
+        shotId: next.id,
+        userId: next.userId,
+        trajectory: result.trajectory,
+        outcome: result.outcome,
+        otherTrajectories,
+        startedAt: nowMs,
+      };
+      spawnBurst(state, next.from, 'sprites/dust_puff.png', 1.6);
     };
 
     const clock = new THREE.Clock();
+    let prevElapsed = 0;
+
     renderer.setAnimationLoop(() => {
       if (state.disposed) return;
       const t = clock.getElapsedTime();
+      const dt = Math.min(0.05, Math.max(0.001, t - prevElapsed));
+      prevElapsed = t;
+      const nowMs = performance.now();
+
       const store = useJulfStore.getState();
       const snap = store.snapshot;
       const desiredKey = snap?.holeSeed ? `${snap.holeSeed}:${snap.holeIndex}` : null;
-      if (desiredKey && snap && !state.anim && state.course?.key !== desiredKey) {
-        rebuildTo(snap);
-      }
-      let course = state.course;
-      if (course && desiredKey && course.key === desiredKey && snap) {
-        for (const p of snap.players) {
-          state.ballCache.set(p.userId, { ...p.ball });
+
+      // 1. Detecta nova tacada IMEDIATAMENTE no loop (zero frame de teleporte!).
+      if (snap?.lastShot && snap.lastShot.id > state.handledShotId) {
+        const shot = snap.lastShot;
+        state.handledShotId = shot.id;
+        if (state.course && state.course.holeIndex === shot.holeIndex) {
+          state.animQueue.push(shot);
         }
       }
 
+      // 2. Reconstrói o campo quando não há animação nem fila pendente.
+      if (
+        desiredKey &&
+        snap &&
+        !state.anim &&
+        state.animQueue.length === 0 &&
+        state.course?.key !== desiredKey
+      ) {
+        rebuildTo(snap);
+      }
+
+      const course = state.course;
+      if (course) {
+        startNextAnim(course, nowMs);
+      }
+
+      // 3. Atualiza animações do cenário (água, ventiladores, varredor, bandeira).
       if (course) {
         for (const tex of course.waterTextures) {
-          tex.offset.set((t * 0.015) % 1, (t * 0.011) % 1);
+          tex.offset.set((t * 0.018) % 1, (t * 0.013) % 1);
         }
         for (const blades of course.bladeGroups) {
-          blades.rotation.y = t * 9;
+          blades.rotation.y = t * 9.5;
         }
-        if (course.flagGroup) {
-          course.flagGroup.rotation.y = Math.sin(t * 1.7) * 0.18;
+        // Pano da bandeira ondula suavemente em torno do mastro (mastro NÃO gira nem orbita!).
+        if (course.flagCloth) {
+          course.flagCloth.rotation.y = Math.sin(t * 3.4) * 0.24 + Math.sin(t * 7.1) * 0.06;
         }
         for (const ws of course.windStreaks) {
           const spanX = ws.rect.maxX - ws.rect.minX;
           const spanZ = ws.rect.maxZ - ws.rect.minZ;
           const len = Math.abs(ws.dir.x) * spanX + Math.abs(ws.dir.z) * spanZ;
-          const u = ((t * 0.14 + ws.offset) % 1) * len;
+          const u = ((t * 0.16 + ws.offset) % 1) * len;
           const cx = (ws.rect.minX + ws.rect.maxX) / 2;
           const cz = (ws.rect.minZ + ws.rect.maxZ) / 2;
-          ws.mesh.position.set(cx + ws.dir.x * (u - len / 2), 0.5, cz + ws.dir.z * (u - len / 2));
+          ws.mesh.position.set(cx + ws.dir.x * (u - len / 2), 0.45, cz + ws.dir.z * (u - len / 2));
         }
-        const animT = state.anim ? (performance.now() - state.anim.startedAt) / 1000 : t;
+        const animT = state.anim ? Math.max(0, (nowMs - state.anim.startedAt) / 1000) : t;
         for (const sw of course.sweepers) {
           const angle = sw.sweeper.angle0 + sw.sweeper.angularSpeed * animT;
           sw.group.rotation.y = -angle;
         }
       }
 
-      // Bolas: snapshot (repouso) ou trajetória da tacada em animação.
-      if (snap) {
+      // 4. Avança animação da bola + posiciona todas as bolas.
+      let focusBallPos: Point2 | null = null;
+      let minDistToCup = Infinity;
+
+      if (snap && course) {
         let animPos: Point2 | null = null;
         let animUser: string | null = null;
-        if (state.anim && course) {
+        const otherAnimPos = new Map<string, Point2>();
+        if (state.anim) {
           const traj = state.anim.trajectory;
-          const elapsed = (performance.now() - state.anim.startedAt) / 1000;
+          const elapsed = Math.max(0, (nowMs - state.anim.startedAt) / 1000);
           const idxFloat = elapsed * 60;
-          if (idxFloat >= traj.length - 1) {
+          if (traj.length === 0 || idxFloat >= traj.length - 1) {
             const done = state.anim;
-            state.anim = null;
-            if (done.outcome === 'water') {
-              spawnBurst(state, traj[traj.length - 1]!, 'sprites/splash.png', 2.2);
-            } else if (done.outcome === 'holed') {
-              spawnBurst(state, traj[traj.length - 1]!, 'sprites/sparkle.png', 2.4);
+            const endPt = traj[traj.length - 1];
+            if (endPt) state.ballCache.set(done.userId, { ...endPt });
+            for (const [uid, ob] of Object.entries(done.otherTrajectories)) {
+              const obEnd = ob.trajectory[ob.trajectory.length - 1];
+              if (obEnd) {
+                state.ballCache.set(uid, { ...obEnd });
+                if (ob.outcome === 'water') spawnBurst(state, obEnd, 'sprites/splash.png', 2.2);
+                else if (ob.outcome === 'holed') spawnBurst(state, obEnd, 'sprites/sparkle.png', 2.6);
+              }
             }
+            state.anim = null;
+            state.trail.visible = false;
+            if (endPt && done.outcome === 'water') {
+              spawnBurst(state, endPt, 'sprites/splash.png', 2.4);
+            } else if (endPt && done.outcome === 'holed') {
+              spawnBurst(state, endPt, 'sprites/sparkle.png', 2.8);
+            }
+            // Se houver outra tacada na fila, começa no próximo ciclo.
+            startNextAnim(course, nowMs);
           } else {
-            const i0 = Math.floor(idxFloat);
-            const frac = idxFloat - i0;
+            const i0 = Math.max(0, Math.min(traj.length - 1, Math.floor(idxFloat)));
+            const frac = Math.max(0, idxFloat - i0);
             const a = traj[i0]!;
             const b = traj[Math.min(i0 + 1, traj.length - 1)]!;
             animPos = { x: a.x + (b.x - a.x) * frac, z: a.z + (b.z - a.z) * frac };
             animUser = state.anim.userId;
+
+            // Anima simultaneamente todas as bolas empurradas!
+            for (const [uid, ob] of Object.entries(state.anim.otherTrajectories)) {
+              const ot = ob.trajectory;
+              if (ot.length === 0) continue;
+              const oi0 = Math.max(0, Math.min(ot.length - 1, i0));
+              const oi1 = Math.min(ot.length - 1, oi0 + 1);
+              const oa = ot[oi0]!;
+              const obPt = ot[oi1]!;
+              otherAnimPos.set(uid, {
+                x: oa.x + (obPt.x - oa.x) * frac,
+                z: oa.z + (obPt.z - oa.z) * frac,
+              });
+            }
+
+            // Atualiza rastro da bola em movimento
+            const trailAttr = state.trail.geometry.attributes.position as THREE.BufferAttribute;
+            let count = 0;
+            for (let k = Math.max(0, i0 - TRAIL_MAX + 1); k <= i0; k++) {
+              const tp = traj[k]!;
+              trailAttr.setXYZ(
+                count++,
+                tp.x,
+                heightAt(course.hole, tp.x, tp.z) + BALL_RADIUS * 0.65,
+                tp.z,
+              );
+            }
+            trailAttr.needsUpdate = true;
+            state.trail.geometry.setDrawRange(0, count);
+            state.trail.visible = count > 1;
+          }
+        } else {
+          state.trail.visible = false;
+        }
+
+        // Sincroniza cache de repouso só para bolas que NÃO estão animando nem na fila.
+        const queuedUsers = new Set(state.animQueue.map((q) => q.userId));
+        if (desiredKey && course.key === desiredKey) {
+          for (const p of snap.players) {
+            if (p.userId !== animUser && !otherAnimPos.has(p.userId) && !queuedUsers.has(p.userId)) {
+              state.ballCache.set(p.userId, { ...p.ball });
+            }
           }
         }
+
         for (const mesh of state.balls.values()) mesh.visible = false;
-        // Offset visual SÓ quando bolas coincidem (tee): em jogo a bola
-        // desenhada fica exatamente na posição física.
-        const offsetByUser = coincidentOffsets(snap);
+        for (const sh of state.ballShadows.values()) sh.visible = false;
+
+        const offsetByUser = coincidentOffsets(snap, state.ballCache, animUser);
+
         snap.players.forEach((player, seat) => {
-          const mesh = ensureBall(state, player.userId, seat);
-          mesh.visible = true;
-          const off = offsetByUser.get(player.userId) ?? [0, 0];
-          // Buraco novo ainda não desenhado (animação adiada em curso):
-          // demais bolas ficam nas posições do snapshot do campo antigo.
-          const staleBall =
-            course && desiredKey && course.key !== desiredKey
-              ? (state.ballCache.get(player.userId) ?? player.ball)
-              : player.ball;
-          const base = animUser === player.userId && animPos ? animPos : staleBall;
-          const p = { x: base.x + off[0]!, z: base.z + off[1]! };
-          const y = (course ? heightAt(course.hole, p.x, p.z) : 0) + BALL_RADIUS;
-          const prevX = mesh.position.x;
-          const prevZ = mesh.position.z;
-          mesh.position.set(p.x, y, p.z);
-          const dx = p.x - prevX;
-          const dz = p.z - prevZ;
+          const { ball, shadow } = ensureBall(state, player.userId, seat);
+          const pushedPos = otherAnimPos.get(player.userId) ?? null;
+          const isAnimating = (animUser === player.userId && animPos !== null) || pushedPos !== null;
+          // Esconde bola já embocada (depois que a animação termina).
+          if (player.holedHole && !isAnimating && course.key === desiredKey) {
+            ball.visible = false;
+            shadow.visible = false;
+            return;
+          }
+          ball.visible = true;
+          shadow.visible = true;
+
+          const off = isAnimating ? [0, 0] : (offsetByUser.get(player.userId) ?? [0, 0]);
+          const base =
+            animUser === player.userId && animPos
+              ? animPos
+              : (pushedPos ?? state.ballCache.get(player.userId) ?? player.ball);
+          const px = base.x + off[0]!;
+          const pz = base.z + off[1]!;
+          const groundY = heightAt(course.hole, px, pz);
+          const py = groundY + BALL_RADIUS;
+
+          const prevX = ball.position.x;
+          const prevZ = ball.position.z;
+          ball.position.set(px, py, pz);
+          shadow.position.set(px, groundY + 0.032, pz);
+
+          const dx = px - prevX;
+          const dz = pz - prevZ;
           const moved = Math.hypot(dx, dz);
-          if (moved > 1e-5) {
+          if (moved > 1e-5 && moved < 5) {
             const axis = new THREE.Vector3(dz, 0, -dx).normalize();
-            mesh.rotateOnWorldAxis(axis, moved / BALL_RADIUS);
+            ball.rotateOnWorldAxis(axis, moved / BALL_RADIUS);
+          }
+
+          const dCup = Math.hypot(px - course.hole.cup.pos.x, pz - course.hole.cup.pos.z);
+          if (dCup < minDistToCup) minDistToCup = dCup;
+
+          if (isAnimating) {
+            focusBallPos = { x: px, z: pz };
+          } else if (!focusBallPos && snap.currentPlayerId === player.userId) {
+            focusBallPos = { x: px, z: pz };
           }
         });
+
+        // Anel pulsante ao redor da bola quando é a vez do jogador local
+        const me = snap.players.find((p) => p.userId === store.context?.userId);
+        const isMyTurn =
+          snap.phase === 'playing' &&
+          snap.currentPlayerId === store.context?.userId &&
+          !state.anim &&
+          me &&
+          !me.holedHole &&
+          !me.pickedUpHole &&
+          !me.left;
+        if (isMyTurn && me) {
+          const bp = state.ballCache.get(me.userId) ?? me.ball;
+          const gy = heightAt(course.hole, bp.x, bp.z);
+          state.aimRing.visible = true;
+          state.aimRing.position.set(bp.x, gy + 0.045, bp.z);
+          const pulse = 1 + Math.sin(t * 4.5) * 0.1;
+          state.aimRing.scale.set(pulse, pulse, 1);
+        } else {
+          state.aimRing.visible = false;
+        }
       }
 
-      // Bursts de efeito.
-      const nowMs = performance.now();
+      // Levanta suavemente a bandeira quando alguma bola se aproxima do cup!
+      if (course?.flagGroup) {
+        const wantLift = minDistToCup < 1.9 ? 1.15 : 0;
+        const targetY = state.flagBaseY + wantLift;
+        course.flagGroup.position.y += (targetY - course.flagGroup.position.y) * Math.min(1, dt * 8);
+      }
+
+      // 5. Câmera dinâmica (intro pan -> seguir bola -> zoom ao mirar -> overview toggle).
+      if (course) {
+        // Teclado Q/E ou setas orbitam a câmera
+        if (state.keysHeld.has('KeyQ') || state.keysHeld.has('ArrowLeft')) {
+          state.camYaw -= dt * 1.9;
+        }
+        if (state.keysHeld.has('KeyE') || state.keysHeld.has('ArrowRight')) {
+          state.camYaw += dt * 1.9;
+        }
+
+        const hole = course.hole;
+        const bw = hole.bounds.maxX - hole.bounds.minX;
+        const bd = hole.bounds.maxZ - hole.bounds.minZ;
+        const cx = (hole.bounds.minX + hole.bounds.maxX) / 2;
+        const cz = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
+        const introAge = (nowMs - course.builtAt) / 1000;
+        const cameraMode = store.cameraMode;
+
+        const desiredTarget = new THREE.Vector3();
+        let desiredDist: number;
+        let desiredEl: number;
+
+        if (cameraMode === 'overview') {
+          desiredTarget.set(cx, 0, cz);
+          desiredDist = (Math.max(bw, bd) * 1.25 + 6) * state.camZoom;
+          desiredEl = 0.98;
+        } else if (introAge < 1.0 && !state.anim && !state.dragging) {
+          // Pan inicial rápido do buraco de volta pro tee (mostra onde está o objetivo!)
+          const k = Math.min(1, introAge / 1.0);
+          const ease = k * k * (3 - 2 * k);
+          const tx = hole.cup.pos.x + (hole.tee.x - hole.cup.pos.x) * ease;
+          const tz = hole.cup.pos.z + (hole.tee.z - hole.cup.pos.z) * ease;
+          desiredTarget.set(tx, heightAt(hole, tx, tz), tz);
+          desiredDist = 15.5 * state.camZoom;
+          desiredEl = 0.72;
+        } else {
+          const anchor = focusBallPos ?? hole.tee;
+          let tx = anchor.x;
+          let tz = anchor.z;
+          // Quando está mirando, dá um zoom suave e desloca levemente o foco na direção da mira!
+          if (state.dragging && aimState.current) {
+            const lead = 1.6 * aimState.current.power;
+            tx += Math.cos(aimState.current.angleRad) * lead;
+            tz += Math.sin(aimState.current.angleRad) * lead;
+            desiredDist = 11.2 * state.camZoom;
+            desiredEl = 0.66;
+          } else if (state.anim) {
+            desiredDist = 13.8 * state.camZoom;
+            desiredEl = 0.68;
+          } else {
+            desiredDist = 14.5 * state.camZoom;
+            desiredEl = 0.7;
+          }
+          desiredTarget.set(tx, heightAt(hole, tx, tz), tz);
+        }
+
+        const desiredPos = new THREE.Vector3(
+          desiredTarget.x + Math.sin(state.camYaw) * Math.cos(desiredEl) * desiredDist,
+          desiredTarget.y + Math.sin(desiredEl) * desiredDist,
+          desiredTarget.z + Math.cos(state.camYaw) * Math.cos(desiredEl) * desiredDist,
+        );
+
+        const smooth = 1 - Math.exp(-dt * (state.dragging ? 8 : 5.5));
+        state.camTarget.lerp(desiredTarget, smooth);
+        state.camPos.lerp(desiredPos, smooth);
+        camera.position.copy(state.camPos);
+        camera.lookAt(state.camTarget);
+      }
+
+      // 6. Bursts de efeito (poeira, água, brilho).
       state.bursts = state.bursts.filter((b) => {
         const age = nowMs - b.startedAt;
         if (age > b.ttlMs) {
@@ -322,7 +634,7 @@ export function GameCanvas() {
         return true;
       });
 
-      // Preview da mira (recalculado no frame quando arrastou).
+      // 7. Preview da mira.
       if (state.aimDirty) {
         state.aimDirty = false;
         updatePreview(state, snap);
@@ -331,7 +643,7 @@ export function GameCanvas() {
       renderer.render(scene, camera);
     });
 
-    // --- mira por arrasto (estilingue) -------------------------------------
+    // --- Interação: mira por arrasto (botão esquerdo) + órbita (direito/fora da vez) + scroll zoom ---
     const raycaster = new THREE.Raycaster();
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const ndc = new THREE.Vector2();
@@ -350,46 +662,96 @@ export function GameCanvas() {
 
     const canAim = (): { ball: Point2 } | null => {
       const { snapshot: snap, context, pending } = useJulfStore.getState();
-      if (!snap || !context || state.anim || pending) return null;
+      if (!snap || !context || state.anim || state.animQueue.length > 0 || pending) return null;
       if (snap.phase !== 'playing' || snap.currentPlayerId !== context.userId) return null;
       const me = snap.players.find((p) => p.userId === context.userId);
       if (!me || me.holedHole || me.pickedUpHole || me.left) return null;
       return { ball: me.ball };
     };
 
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+
     const onDown = (e: PointerEvent) => {
-      if (!canAim()) return;
+      // Botão direito ou botão do meio sempre orbitam a câmera.
+      if (e.button === 2 || e.button === 1) {
+        state.orbiting = true;
+        state.lastPointerX = e.clientX;
+        try {
+          renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      const aim = canAim();
+      if (!aim) {
+        // Fora da sua vez, arrastar com botão esquerdo também orbita a câmera!
+        state.orbiting = true;
+        state.lastPointerX = e.clientX;
+        try {
+          renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
       state.dragging = true;
+      state.dragStartScreen = { x: e.clientX, y: e.clientY };
+      if (state.course) {
+        groundPlane.constant = -heightAt(state.course.hole, aim.ball.x, aim.ball.z);
+      }
+      state.dragStartGround = groundPoint(e) ?? { ...aim.ball };
       try {
         renderer.domElement.setPointerCapture(e.pointerId);
       } catch {
-        // Ponteiro sintético/inativo: segue sem captura.
+        /* ignore */
       }
       onMove(e);
     };
+
     const onMove = (e: PointerEvent) => {
+      if (state.orbiting) {
+        const dx = e.clientX - state.lastPointerX;
+        state.lastPointerX = e.clientX;
+        state.camYaw -= dx * 0.008;
+        return;
+      }
       if (!state.dragging) return;
       const aim = canAim();
       if (!aim) return;
-      // Raycast no plano da altura da bola (rampas/platôs não deslocam a mira).
       if (state.course) {
         groundPlane.constant = -heightAt(state.course.hole, aim.ball.x, aim.ball.z);
       }
       const gp = groundPoint(e);
       if (!gp) return;
-      const dx = aim.ball.x - gp.x;
-      const dz = aim.ball.z - gp.z;
-      const len = Math.hypot(dx, dz);
-      const power = Math.max(0, Math.min(1, len / MAX_PULL));
-      const angleRad = Math.atan2(dz, dx);
+      const anchor = state.dragStartGround ?? aim.ball;
+      const dx = anchor.x - gp.x;
+      const dz = anchor.z - gp.z;
+      const worldLen = Math.hypot(dx, dz);
+
+      // Força medida em pixels de arrasto na tela (chega a 100% facilmente sem o cursor sair da janela!).
+      const rect = renderer.domElement.getBoundingClientRect();
+      const maxPullPx = Math.max(120, Math.min(200, Math.min(rect.width, rect.height) * 0.27));
+      const startSc = state.dragStartScreen ?? { x: e.clientX, y: e.clientY };
+      const pxLen = Math.hypot(e.clientX - startSc.x, e.clientY - startSc.y);
+      const power = pxLen < 4 ? 0 : Math.max(0, Math.min(1, pxLen / maxPullPx));
+      const angleRad = worldLen > 1e-4 ? Math.atan2(dz, dx) : (state.aimAngle ?? 0);
+
       aimState.current = { angleRad, power };
       state.aimAngle = angleRad;
       state.aimDirty = true;
       useJulfStore.getState().setAimPower(power);
     };
+
     const onUp = () => {
+      if (state.orbiting) {
+        state.orbiting = false;
+        return;
+      }
       if (!state.dragging) return;
       state.dragging = false;
+      state.dragStartScreen = null;
+      state.dragStartGround = null;
       const aim = aimState.current;
       state.preview.visible = false;
       state.previewVisible = false;
@@ -404,60 +766,51 @@ export function GameCanvas() {
       }
     };
 
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      state.camZoom = Math.max(0.6, Math.min(1.85, state.camZoom + e.deltaY * 0.0008));
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Tab' || e.code === 'KeyC') {
+        e.preventDefault();
+        useJulfStore.getState().toggleCameraMode();
+        return;
+      }
+      state.keysHeld.add(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      state.keysHeld.delete(e.code);
+    };
+
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerup', onUp);
     renderer.domElement.addEventListener('pointercancel', onUp);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     return () => {
       state.disposed = true;
       observer.disconnect();
       renderer.setAnimationLoop(null);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('pointercancel', onUp);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       disposeScene(state);
       renderer.dispose();
       mount.removeChild(renderer.domElement);
       threeRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // A reconstrução do campo mora no loop de animação (rebuildTo): ele lê o
-  // snapshot mais recente a cada frame e só troca sem animação em curso —
-  // a última tacada do buraco anterior anima no campo antigo (efeito abaixo
-  // aceita tacada do buraco DESENHADO, não só do buraco do snapshot).
-
-  // --- nova tacada no snapshot: re-simular e animar -------------------------
-  useEffect(() => {
-    const state = threeRef.current;
-    const snap = snapshot;
-    if (!state || !snap || !state.course || lastShotId === null) return;
-    if (lastShotId === state.handledShotId) return;
-    // Tacada de outro buraco que não o desenhado: não simular no campo
-    // errado. Se for a última do buraco desenhado, anima nele (o loop
-    // reconstrói depois); se for do buraco novo com rebuild pendente,
-    // marca como tratada e o loop reconstrói — sem animar no campo velho.
-    if (state.course.holeIndex !== lastShotHole) {
-      state.handledShotId = lastShotId;
-      return;
-    }
-    const shot = snap.lastShot;
-    if (!shot) return;
-    state.handledShotId = shot.id;
-    const result = simulateShot(state.course.hole, shot.from, shot.angleRad, shot.power);
-    state.anim = {
-      shotId: shot.id,
-      userId: shot.userId,
-      trajectory: result.trajectory,
-      outcome: result.outcome,
-      startedAt: performance.now(),
-    };
-    spawnBurst(state, shot.from, 'sprites/dust_puff.png', 1.7);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastShotId, lastShotHole]);
 
   return <div ref={mountRef} className="absolute inset-0" />;
 }
@@ -475,11 +828,16 @@ function disposeGroup(group: THREE.Object3D): void {
   });
 }
 
-/** Offset só para bolas que dividem exatamente a mesma posição (tee). */
-function coincidentOffsets(snap: JulfSnapshot): Map<string, [number, number]> {
+function coincidentOffsets(
+  snap: JulfSnapshot,
+  ballCache: Map<string, Point2>,
+  animUser: string | null,
+): Map<string, [number, number]> {
   const groups = new Map<string, string[]>();
   for (const p of snap.players) {
-    const key = `${p.ball.x.toFixed(3)},${p.ball.z.toFixed(3)}`;
+    if (p.userId === animUser || p.holedHole) continue;
+    const pos = ballCache.get(p.userId) ?? p.ball;
+    const key = `${pos.x.toFixed(2)},${pos.z.toFixed(2)}`;
     const arr = groups.get(key) ?? [];
     arr.push(p.userId);
     groups.set(key, arr);
@@ -496,16 +854,17 @@ function disposeScene(state: {
   scene: THREE.Scene;
   course: { group: THREE.Group } | null;
   balls: Map<string, THREE.Mesh>;
+  ballShadows: Map<string, THREE.Mesh>;
   preview: THREE.Points;
+  aimRing: THREE.Mesh;
+  trail: THREE.Points;
   bursts: Burst[];
-  skyTex: THREE.Texture | null;
 }): void {
   for (const b of state.bursts) {
     state.scene.remove(b.sprite);
     (b.sprite.material as THREE.Material).dispose();
   }
   state.bursts = [];
-  state.skyTex?.dispose();
   if (state.course) {
     state.scene.remove(state.course.group);
     disposeGroup(state.course.group);
@@ -516,44 +875,72 @@ function disposeScene(state: {
     (mesh.material as THREE.Material).dispose();
   }
   state.balls.clear();
+  for (const sh of state.ballShadows.values()) {
+    state.scene.remove(sh);
+    sh.geometry.dispose();
+    (sh.material as THREE.Material).dispose();
+  }
+  state.ballShadows.clear();
   state.scene.remove(state.preview);
   state.preview.geometry.dispose();
   (state.preview.material as THREE.Material).dispose();
+  state.scene.remove(state.aimRing);
+  state.aimRing.geometry.dispose();
+  (state.aimRing.material as THREE.Material).dispose();
+  state.scene.remove(state.trail);
+  state.trail.geometry.dispose();
+  (state.trail.material as THREE.Material).dispose();
 }
 
 function ensureBall(
   state: {
     scene: THREE.Scene;
     balls: Map<string, THREE.Mesh>;
+    ballShadows: Map<string, THREE.Mesh>;
   },
   userId: string,
   seat: number,
-): THREE.Mesh {
+): { ball: THREE.Mesh; shadow: THREE.Mesh } {
   const existing = state.balls.get(userId);
-  if (existing) return existing;
+  const existingShadow = state.ballShadows.get(userId);
+  if (existing && existingShadow) return { ball: existing, shadow: existingShadow };
+
   const tex = ballTexture();
-  const mesh = new THREE.Mesh(
+  const ball = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_RADIUS, 26, 20),
     new THREE.MeshStandardMaterial({
       map: tex,
       bumpMap: tex,
-      bumpScale: 0.4,
+      bumpScale: 0.35,
       color: SEAT_COLORS[seat % SEAT_COLORS.length],
-      roughness: 0.45,
+      roughness: 0.32,
+      metalness: 0.05,
     }),
   );
-  mesh.castShadow = true;
-  state.scene.add(mesh);
-  state.balls.set(userId, mesh);
-  return mesh;
+  ball.castShadow = true;
+  state.scene.add(ball);
+  state.balls.set(userId, ball);
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(BALL_RADIUS * 1.15, 18),
+    new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  state.scene.add(shadow);
+  state.ballShadows.set(userId, shadow);
+
+  return { ball, shadow };
 }
 
 let cachedBallTex: THREE.Texture | null = null;
 function ballTexture(): THREE.Texture {
   if (!cachedBallTex) {
-    cachedBallTex = new THREE.TextureLoader().load(
-      './assets/textures/ball_texture.png',
-    );
+    cachedBallTex = new THREE.TextureLoader().load('./assets/textures/ball_texture.png');
     cachedBallTex.colorSpace = THREE.SRGBColorSpace;
   }
   return cachedBallTex;
@@ -576,7 +963,7 @@ function spawnBurst(
   const sprite = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
   );
-  const y = (state.course ? heightAt(state.course.hole, at.x, at.z) : 0) + 0.7;
+  const y = (state.course ? heightAt(state.course.hole, at.x, at.z) : 0) + 0.65;
   sprite.position.set(at.x, y, at.z);
   sprite.scale.set(scale * 0.4, scale * 0.4, 1);
   state.scene.add(sprite);
@@ -587,6 +974,15 @@ function spawnBurst(
     fromScale: scale * 0.4,
     toScale: scale,
   });
+}
+
+function pointToSegDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 === 0 ? 0 : ((px - ax) * dx + (pz - az) * dz) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
 function updatePreview(
@@ -609,19 +1005,44 @@ function updatePreview(
   if (!me) return;
   const angleRad = state.aimAngle;
   if (angleRad === undefined) return;
-  const result = simulateShot(state.course.hole, me.ball, angleRad, power);
+
+  // Mostra apenas o direcionamento inicial curto (sem prever quiques nem trajeto completo!).
+  const hole = state.course.hole;
+  const dirX = Math.cos(angleRad);
+  const dirZ = Math.sin(angleRad);
+  const maxLen = 0.7 + power * 3.1;
+  const dotSpacing = 0.34;
+  const maxDots = Math.min(12, Math.max(2, Math.floor(maxLen / dotSpacing)));
   const attr = state.preview.geometry.attributes.position as THREE.BufferAttribute;
-  const pts = result.trajectory.filter((_, i) => i % 3 === 0).slice(0, 160);
-  pts.forEach((p, i) => {
-    attr.setXYZ(
-      i,
-      p.x,
-      heightAt(state.course!.hole, p.x, p.z) + BALL_RADIUS + 0.06,
-      p.z,
-    );
-  });
+
+  let drawn = 0;
+  for (let i = 1; i <= maxDots; i++) {
+    const dist = i * dotSpacing;
+    const px = me.ball.x + dirX * dist;
+    const pz = me.ball.z + dirZ * dist;
+    // Para antes de atravessar qualquer parede (não revela rebote!).
+    let hitWall = false;
+    for (const w of hole.walls) {
+      if (pointToSegDist(px, pz, w.a.x, w.a.z, w.b.x, w.b.z) < BALL_RADIUS + 0.08) {
+        hitWall = true;
+        break;
+      }
+    }
+    if (hitWall) break;
+    attr.setXYZ(drawn++, px, heightAt(hole, px, pz) + BALL_RADIUS + 0.06, pz);
+  }
+
   attr.needsUpdate = true;
-  state.preview.geometry.setDrawRange(0, pts.length);
-  state.preview.visible = true;
-  state.previewVisible = true;
+  state.preview.geometry.setDrawRange(0, drawn);
+  // Cor do indicador reflete a força (verde -> amarelo -> vermelho)
+  const mat = state.preview.material as THREE.PointsMaterial;
+  const c = new THREE.Color();
+  if (power < 0.5) {
+    c.setHex(0x6dff8e).lerp(new THREE.Color(0xffe066), power * 2);
+  } else {
+    c.setHex(0xffe066).lerp(new THREE.Color(0xff5252), (power - 0.5) * 2);
+  }
+  mat.color.copy(c);
+  state.preview.visible = drawn > 0;
+  state.previewVisible = drawn > 0;
 }

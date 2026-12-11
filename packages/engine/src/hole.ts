@@ -72,9 +72,27 @@ export interface Cup {
   captureSpeed: number;
 }
 
+export type HoleTheme = 'meadow' | 'desert' | 'glacier' | 'sunset' | 'candy' | 'night';
+
+export type HoleArchetype = 'dogleg' | 'arena' | 'fork' | 'island' | 'pinball' | 'ridge';
+
 export interface Hole {
-  /** Área jogável (também é a base visual renderizada). */
+  /** Área jogável (bounding box geral). */
   bounds: Rect;
+  /** Nome da fase artesanal (ex.: "Ponte do Lago"). */
+  name?: string;
+  /** ID da fase no catálogo (1..100). */
+  courseId?: number;
+  /** Tema visual do buraco (paleta, céu, materiais das paredes). */
+  theme?: HoleTheme;
+  /** Arquétipo estrutural do buraco (formato do campo). */
+  archetype?: HoleArchetype;
+  /**
+   * Retângulos que formam o piso da ilha jogável (permite campos em L, S,
+   * bifurcações e ilhas em vez de sempre um retângulo cheio). Quando omitido,
+   * usa `bounds` inteiro.
+   */
+  floorRects?: Rect[];
   tee: Point2;
   cup: Cup;
   walls: WallSegment[];

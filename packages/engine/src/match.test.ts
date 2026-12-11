@@ -318,4 +318,54 @@ describe('JulfMatch', () => {
     expect(standings[2]!.xp).toBe(0);
     expect(standings[2]!.outcome).toBe('abandoned');
   });
+
+  it('changed() enxerga o próximo currentPlayerId após shoot (sem desync de turno)', () => {
+    let seenTurnInCallback: string | null = null;
+    const match = new JulfMatch('room-sync', 'chan-1', { userId: 'host', name: 'Host' }, {
+      now: () => 1000,
+      present: () => true,
+      changed: () => {
+        seenTurnInCallback = match.snapshot().currentPlayerId;
+      },
+    });
+    match.command({ userId: 'u2', name: 'U2' }, { type: 'join' });
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    expect(seenTurnInCallback).toBe('host');
+
+    snap = match.command(
+      { userId: 'host', name: 'Host' },
+      { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+    );
+    expect(snap.currentPlayerId).toBe('u2');
+    expect(seenTurnInCallback).toBe('u2');
+  });
+
+  it('addBot e removeBot permitem até 6 jogadores no lobby', () => {
+    const { match } = setup();
+    let snap = match.snapshot();
+    for (let i = 0; i < 5; i++) {
+      snap = match.command(
+        { userId: 'host', name: 'Host' },
+        { type: 'addBot', revision: snap.revision },
+      );
+    }
+    expect(snap.players).toHaveLength(6);
+    expect(snap.players.filter((p) => p.isBot)).toHaveLength(5);
+    expect(
+      code(() =>
+        match.command(
+          { userId: 'host', name: 'Host' },
+          { type: 'addBot', revision: snap.revision },
+        ),
+      ),
+    ).toBe('julf_room_full');
+
+    const botId = snap.players.find((p) => p.isBot)!.userId;
+    snap = match.command(
+      { userId: 'host', name: 'Host' },
+      { type: 'removeBot', revision: snap.revision, botId },
+    );
+    expect(snap.players).toHaveLength(5);
+  });
 });

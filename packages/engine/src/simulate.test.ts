@@ -46,7 +46,7 @@ describe('simulateShot', () => {
 
   it('quica numa parede e volta', () => {
     const hole = baseHole({ walls: [{ a: { x: 10, z: 0 }, b: { x: 10, z: 12 } }] });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.75);
     const maxX = Math.max(...r.trajectory.map((p) => p.x));
     expect(maxX).toBeLessThan(10.3);
     expect(maxX).toBeGreaterThan(9.5);
@@ -59,9 +59,9 @@ describe('simulateShot', () => {
         surfaces: [{ rect: FULL.bounds, surface }],
         bounds: { minX: 0, maxX: 60, minZ: 0, maxZ: 12 },
       });
-    const sand = simulateShot(mk('sand'), { x: 2, z: 6 }, 0, 0.25);
-    const grass = simulateShot(mk('grass'), { x: 2, z: 6 }, 0, 0.25);
-    const ice = simulateShot(mk('ice'), { x: 2, z: 6 }, 0, 0.25);
+    const sand = simulateShot(mk('sand'), { x: 2, z: 6 }, 0, 0.54);
+    const grass = simulateShot(mk('grass'), { x: 2, z: 6 }, 0, 0.54);
+    const ice = simulateShot(mk('ice'), { x: 2, z: 6 }, 0, 0.54);
     expect(sand.endPos.x).toBeLessThan(grass.endPos.x);
     expect(ice.endPos.x).toBeGreaterThan(grass.endPos.x + 10);
   });
@@ -76,25 +76,25 @@ describe('simulateShot', () => {
         },
       ],
     });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.8);
     expect(r.endPos.z).toBeLessThan(4);
   });
 
   it('bumper devolve a bola com impulso mínimo', () => {
     const shot = { x: 2, z: 6 };
-    const plain = simulateShot(baseHole(), shot, 0, 0.35);
+    const plain = simulateShot(baseHole(), shot, 0, 0.75);
     const withBumper = simulateShot(
       baseHole({ bumpers: [{ pos: { x: 10, z: 6 }, radius: 0.5, power: 10 }] }),
       shot,
       0,
-      0.35,
+      0.75,
     );
     expect(withBumper.endPos.x).toBeLessThan(plain.endPos.x - 3);
   });
 
   it('cai no buraco com velocidade baixa', () => {
     const hole = baseHole({ cup: { pos: { x: 8, z: 6 }, radius: 0.45, captureSpeed: 5 } });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.25);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5);
     expect(r.outcome).toBe('holed');
     expect(r.endPos).toEqual({ x: 8, z: 6 });
     // A trajetória sempre termina no endPos (inclusive o centro do cup).
@@ -103,13 +103,13 @@ describe('simulateShot', () => {
 
   it('tacada fraca que para dentro do raio do buraco também emboca', () => {
     const hole = baseHole({ cup: { pos: { x: 4, z: 6 }, radius: 0.45, captureSpeed: 5 } });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.12);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.27);
     expect(r.outcome).toBe('holed');
   });
 
   it('passa raspando pelo buraco com velocidade alta (lip-out)', () => {
     const hole = baseHole({ cup: { pos: { x: 8, z: 6 }, radius: 0.45, captureSpeed: 5 } });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.625);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.95);
     expect(r.outcome).not.toBe('holed');
     const minCupDist = Math.min(
       ...r.trajectory.map((p) => Math.hypot(p.x - 8, p.z - 6)),
@@ -124,7 +124,7 @@ describe('simulateShot', () => {
         { rect: { minX: 10, maxX: 12, minZ: 0, maxZ: 12 }, surface: 'water' },
       ],
     });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.8);
     expect(r.outcome).toBe('water');
     expect(r.endPos.x).toBeGreaterThanOrEqual(9.8);
     expect(r.endPos.x).toBeLessThan(11);
@@ -144,7 +144,7 @@ describe('simulateShot', () => {
     expect(heightAt(hole, 10, 6)).toBeCloseTo(2);
     expect(heightAt(hole, 2, 6)).toBe(0);
 
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.3125);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.68);
     const maxX = Math.max(...r.trajectory.map((p) => p.x));
     expect(maxX).toBeGreaterThan(8);
     expect(r.endPos.x).toBeLessThan(6.5);
@@ -203,7 +203,7 @@ describe('simulateShot', () => {
         { rect: { minX: 6, maxX: 30, minZ: 0, maxZ: 12 }, height0: 0, gradX: 0.07, gradZ: 0 },
       ],
     });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.2);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.45);
     const maxX = Math.max(...r.trajectory.map((p) => p.x));
     expect(maxX).toBeGreaterThan(15);
     expect(r.outcome).toBe('rest');
@@ -218,9 +218,9 @@ describe('simulateShot', () => {
         { rect: { minX: 6, maxX: 30, minZ: 0, maxZ: 12 }, height0: 0, gradX: 0.34, gradZ: 0 },
       ],
     });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 1.0);
     const maxX = Math.max(...r.trajectory.map((p) => p.x));
-    expect(maxX).toBeGreaterThan(18);
+    expect(maxX).toBeGreaterThan(16);
     expect(r.outcome).toBe('rest');
     expect(r.endPos.x).toBeLessThan(6.5);
   });
@@ -236,9 +236,26 @@ describe('simulateShot', () => {
         },
       ],
     });
-    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.8);
     const maxX = Math.max(...r.trajectory.map((p) => p.x));
     expect(maxX).toBeLessThan(10.3);
     expect(r.endPos.x).toBeLessThan(9);
+  });
+
+  it('colisão bola-bola empurra a bola do amiguinho e transfere momento', () => {
+    const hole = baseHole();
+    const res = simulateShot(
+      hole,
+      { x: 2, z: 5 },
+      0,
+      0.7,
+      [{ userId: 'amigo', pos: { x: 4, z: 5 } }],
+    );
+    expect(res.otherBalls).toBeDefined();
+    const amigo = res.otherBalls!.amigo!;
+    expect(amigo.endPos.x).toBeGreaterThan(6);
+    expect(amigo.trajectory.length).toBeGreaterThan(5);
+    // A bola que bateu perde momento ao colidir de frente com a bola parada.
+    expect(res.endPos.x).toBeLessThan(amigo.endPos.x);
   });
 });

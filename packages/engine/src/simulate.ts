@@ -26,11 +26,12 @@ import type { Point2, Vec2 } from './types.js';
 
 export const BALL_RADIUS = 0.22;
 export const SIM_DT = 1 / 120;
-export const MAX_SHOT_SPEED = 32;
+export const MAX_SHOT_SPEED = 15;
 /** Teto de segurança para velocidade dentro da simulação (bumper/vento). */
 export const SPEED_CAP = 48;
 export const DEFAULT_WALL_RESTITUTION = 0.72;
 export const SWEEPER_RESTITUTION = 0.85;
+export const BALL_RESTITUTION = 0.88;
 /** Gravidade efetiva sobre slopes: aceleração = -SLOPE_GRAVITY * gradiente. */
 export const SLOPE_GRAVITY = 12;
 /** Tracks a cada quantos passos entram na trajetória (120Hz -> 60 pontos/s). */
@@ -57,6 +58,18 @@ export const SURFACE_PARAMS: Record<SurfaceKind, SurfaceParams> = {
 
 export type ShotOutcome = 'rest' | 'holed' | 'water' | 'timeout';
 
+export interface OtherBallInput {
+  userId: string;
+  pos: Point2;
+}
+
+export interface OtherBallResult {
+  outcome: ShotOutcome;
+  endPos: Point2;
+  /** Trajetória alinhada aos mesmos frames (60 pontos/s) da tacada principal. */
+  trajectory: Point2[];
+}
+
 export interface ShotResult {
   outcome: ShotOutcome;
   /** Posição final (no repouso, no buraco ou na entrada da água). */
@@ -65,6 +78,8 @@ export interface ShotResult {
   trajectory: Point2[];
   /** Passos de simulação executados. */
   steps: number;
+  /** Outras bolas que foram empurradas/colididas durante esta tacada. */
+  otherBalls?: Record<string, OtherBallResult>;
 }
 
 const CUP_LIP_DECEL = 8;
@@ -142,9 +157,13 @@ export function simulateShot(
   start: Point2,
   angleRad: number,
   power: number,
+  otherBalls?: readonly OtherBallInput[],
 ): ShotResult {
   if (!Number.isFinite(angleRad) || !Number.isFinite(power)) {
     throw new Error('simulateShot: ângulo/potência não finitos');
+  }
+  if (otherBalls && otherBalls.length > 0) {
+    return simulateMultiBallShot(hole, start, angleRad, power, otherBalls);
   }
   const clampedPower = Math.max(0, Math.min(1, power));
   const speed0 = clampedPower * MAX_SHOT_SPEED;
@@ -327,4 +346,334 @@ export function simulateShot(
   }
 
   return finish('timeout', pos, MAX_STEPS);
+}
+
+interface SimBall {
+  userId: string;
+  isShooter: boolean;
+  pos: Point2;
+  vel: Vec2;
+  touched: boolean;
+  done: boolean;
+  outcome: ShotOutcome;
+  endPos: Point2;
+  trajectory: Point2[];
+  stepPositions: Point2[];
+  lastContactStep: number;
+  reversalSteps: number[];
+  prevAccelSign: number;
+}
+
+function simulateMultiBallShot(
+  hole: Hole,
+  start: Point2,
+  angleRad: number,
+  power: number,
+  otherBalls: readonly OtherBallInput[],
+): ShotResult {
+  const clampedPower = Math.max(0, Math.min(1, power));
+  const speed0 = clampedPower * MAX_SHOT_SPEED;
+
+  const shooter: SimBall = {
+    userId: '__shooter__',
+    isShooter: true,
+    pos: { x: start.x, z: start.z },
+    vel: { x: Math.cos(angleRad) * speed0, z: Math.sin(angleRad) * speed0 },
+    touched: true,
+    done: speed0 === 0,
+    outcome: 'rest',
+    endPos: { x: start.x, z: start.z },
+    trajectory: [{ x: start.x, z: start.z }],
+    stepPositions: [{ x: start.x, z: start.z }],
+    lastContactStep: -Infinity,
+    reversalSteps: [],
+    prevAccelSign: 0,
+  };
+
+  const balls: SimBall[] = [
+    shooter,
+    ...otherBalls.map((ob) => ({
+      userId: ob.userId,
+      isShooter: false,
+      pos: { x: ob.pos.x, z: ob.pos.z },
+      vel: { x: 0, z: 0 },
+      touched: false,
+      done: false,
+      outcome: 'rest' as ShotOutcome,
+      endPos: { x: ob.pos.x, z: ob.pos.z },
+      trajectory: [{ x: ob.pos.x, z: ob.pos.z }],
+      stepPositions: [{ x: ob.pos.x, z: ob.pos.z }],
+      lastContactStep: -Infinity,
+      reversalSteps: [] as number[],
+      prevAccelSign: 0,
+    })),
+  ];
+
+  const buildResult = (steps: number): ShotResult => {
+    const last = shooter.trajectory[shooter.trajectory.length - 1];
+    if (!last || last.x !== shooter.endPos.x || last.z !== shooter.endPos.z) {
+      shooter.trajectory.push({ ...shooter.endPos });
+    }
+    const displaced: Record<string, OtherBallResult> = {};
+    let anyDisplaced = false;
+    for (let i = 1; i < balls.length; i++) {
+      const b = balls[i]!;
+      if (!b.touched) continue;
+      anyDisplaced = true;
+      const bLast = b.trajectory[b.trajectory.length - 1];
+      if (!bLast || bLast.x !== b.endPos.x || bLast.z !== b.endPos.z) {
+        b.trajectory.push({ ...b.endPos });
+      }
+      displaced[b.userId] = {
+        outcome: b.outcome,
+        endPos: { ...b.endPos },
+        trajectory: b.trajectory,
+      };
+    }
+    return {
+      outcome: shooter.outcome,
+      endPos: { ...shooter.endPos },
+      trajectory: shooter.trajectory,
+      steps,
+      ...(anyDisplaced ? { otherBalls: displaced } : {}),
+    };
+  };
+
+  if (speed0 === 0) return buildResult(0);
+
+  let finalStep = MAX_STEPS;
+  for (let step = 1; step <= MAX_STEPS; step++) {
+    let maxSpeed = 0;
+    const accels: Vec2[] = balls.map(() => ({ x: 0, z: 0 }));
+    const decels: number[] = balls.map(() => 4);
+
+    // 1. Aceleração (vento + rampa) e fricção para bolas ativas em movimento.
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i]!;
+      if (b.done || !b.touched) continue;
+      let ax = 0;
+      let az = 0;
+      for (const fan of hole.fans) {
+        if (rectContains(fan.rect, b.pos)) {
+          ax += fan.dir.x * fan.force;
+          az += fan.dir.z * fan.force;
+        }
+      }
+      const slope = slopeAt(hole, b.pos.x, b.pos.z);
+      ax += -SLOPE_GRAVITY * slope.x;
+      az += -SLOPE_GRAVITY * slope.z;
+      accels[i] = { x: ax, z: az };
+
+      b.vel.x += ax * SIM_DT;
+      b.vel.z += az * SIM_DT;
+
+      const surface = surfaceAt(hole, b.pos.x, b.pos.z);
+      let decel = SURFACE_PARAMS[surface].decel;
+      const cupDistBefore = Math.hypot(b.pos.x - hole.cup.pos.x, b.pos.z - hole.cup.pos.z);
+      if (cupDistBefore < hole.cup.radius) decel += CUP_LIP_DECEL;
+      decels[i] = decel;
+
+      let speed = Math.hypot(b.vel.x, b.vel.z);
+      if (speed > 0) {
+        const capped = Math.min(speed, SPEED_CAP);
+        const newSpeed = Math.max(0, capped - decel * SIM_DT);
+        const scale = newSpeed / speed;
+        b.vel.x *= scale;
+        b.vel.z *= scale;
+        speed = newSpeed;
+      }
+      if (speed > maxSpeed) maxSpeed = speed;
+    }
+
+    // 2. Subpassos de movimento + colisão bola-bola + obstáculos.
+    const travel = maxSpeed * SIM_DT;
+    const substeps = Math.max(
+      1,
+      Math.min(MAX_SUBSTEPS, Math.ceil(travel / (BALL_RADIUS / 2)) || 1),
+    );
+    const subDt = SIM_DT / substeps;
+    const minBallDist = BALL_RADIUS * 2;
+
+    for (let sub = 1; sub <= substeps; sub++) {
+      const subTime = (step - 1) * SIM_DT + sub * subDt;
+
+      for (const b of balls) {
+        if (b.done || !b.touched) continue;
+        b.pos.x += b.vel.x * subDt;
+        b.pos.z += b.vel.z * subDt;
+      }
+
+      // Colisão elástica bola x bola (permite empurrar o amiguinho!)
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i]!;
+        if (a.done) continue;
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j]!;
+          if (b.done) continue;
+          if (!a.touched && !b.touched) continue;
+          const dx = b.pos.x - a.pos.x;
+          const dz = b.pos.z - a.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < minBallDist) {
+            const nx = dist > 1e-9 ? dx / dist : 1;
+            const nz = dist > 1e-9 ? dz / dist : 0;
+            const overlap = (minBallDist - dist) * 0.5;
+            a.pos.x -= nx * overlap;
+            a.pos.z -= nz * overlap;
+            b.pos.x += nx * overlap;
+            b.pos.z += nz * overlap;
+
+            const rvx = b.vel.x - a.vel.x;
+            const rvz = b.vel.z - a.vel.z;
+            const vn = rvx * nx + rvz * nz;
+            if (vn < 0) {
+              const imp = (-(1 + BALL_RESTITUTION) * vn) * 0.5;
+              a.vel.x -= imp * nx;
+              a.vel.z -= imp * nz;
+              b.vel.x += imp * nx;
+              b.vel.z += imp * nz;
+            }
+            a.touched = true;
+            b.touched = true;
+            a.lastContactStep = step;
+            b.lastContactStep = step;
+          }
+        }
+      }
+
+      // Bumpers, varredores, paredes, água e buraco para cada bola ativa.
+      for (const b of balls) {
+        if (b.done || !b.touched) continue;
+
+        for (const bumper of hole.bumpers) {
+          const dx = b.pos.x - bumper.pos.x;
+          const dz = b.pos.z - bumper.pos.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = BALL_RADIUS + bumper.radius;
+          if (dist > 1e-9 && dist < minDist) {
+            const nx = dx / dist;
+            const nz = dz / dist;
+            b.pos.x = bumper.pos.x + nx * minDist;
+            b.pos.z = bumper.pos.z + nz * minDist;
+            const vn = b.vel.x * nx + b.vel.z * nz;
+            if (vn < 0) {
+              b.lastContactStep = step;
+              b.vel.x -= 2 * vn * nx;
+              b.vel.z -= 2 * vn * nz;
+              const outSpeed = b.vel.x * nx + b.vel.z * nz;
+              const target = Math.min(bumper.power, SPEED_CAP);
+              if (outSpeed < target) {
+                b.vel.x += nx * (target - outSpeed);
+                b.vel.z += nz * (target - outSpeed);
+              }
+            }
+          }
+        }
+
+        for (const sweeper of hole.sweepers) {
+          if (sweeper.length <= 0) continue;
+          const seg = sweeperSegment(sweeper, subTime);
+          if (collideSegment(b.pos, b.vel, seg.a, seg.b, SWEEPER_RESTITUTION)) {
+            b.lastContactStep = step;
+          }
+        }
+
+        for (const wall of hole.walls) {
+          if (collideSegment(b.pos, b.vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {
+            b.lastContactStep = step;
+          }
+        }
+
+        if (surfaceAt(hole, b.pos.x, b.pos.z) === 'water') {
+          b.done = true;
+          b.outcome = 'water';
+          b.endPos = { ...b.pos };
+          b.vel.x = 0;
+          b.vel.z = 0;
+          continue;
+        }
+
+        const distToCup = Math.hypot(b.pos.x - hole.cup.pos.x, b.pos.z - hole.cup.pos.z);
+        const subSpeed = Math.hypot(b.vel.x, b.vel.z);
+        if (distToCup <= hole.cup.radius * 0.7 && subSpeed <= hole.cup.captureSpeed) {
+          b.done = true;
+          b.outcome = 'holed';
+          b.endPos = { ...hole.cup.pos };
+          b.pos = { ...hole.cup.pos };
+          b.vel.x = 0;
+          b.vel.z = 0;
+        }
+      }
+    }
+
+    // 3. Registra trajetórias e checa repouso de cada bola tocada.
+    let anyActive = false;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i]!;
+      if (step % TRAJECTORY_STRIDE === 0) {
+        b.trajectory.push({ ...(b.done ? b.endPos : b.pos) });
+      }
+      if (b.done || !b.touched) continue;
+
+      b.stepPositions.push({ ...b.pos });
+      const { x: ax, z: az } = accels[i]!;
+      const decel = decels[i]!;
+
+      if (Math.hypot(ax, az) > 1e-6 && Math.hypot(b.vel.x, b.vel.z) > 0.05) {
+        const sign = b.vel.x * ax + b.vel.z * az >= 0 ? 1 : -1;
+        if (b.prevAccelSign !== 0 && sign !== b.prevAccelSign) b.reversalSteps.push(step);
+        b.prevAccelSign = sign;
+      }
+
+      let settled = false;
+      if (b.stepPositions.length > SETTLE_WINDOW_STEPS) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (
+          let k = b.stepPositions.length - 1 - SETTLE_WINDOW_STEPS;
+          k < b.stepPositions.length;
+          k++
+        ) {
+          const p = b.stepPositions[k]!;
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.z < minZ) minZ = p.z;
+          if (p.z > maxZ) maxZ = p.z;
+        }
+        const rangeSmall = maxX - minX < SETTLE_RANGE && maxZ - minZ < SETTLE_RANGE;
+        const windowStart = step - SETTLE_WINDOW_STEPS;
+        const contactRecent = b.lastContactStep >= windowStart;
+        const reversalsRecent = b.reversalSteps.filter((s) => s >= windowStart).length;
+        settled = rangeSmall && (contactRecent || reversalsRecent >= 2);
+      }
+
+      const speedAfter = Math.hypot(b.vel.x, b.vel.z);
+      const distToCup = Math.hypot(b.pos.x - hole.cup.pos.x, b.pos.z - hole.cup.pos.z);
+
+      if (distToCup <= hole.cup.radius && (speedAfter === 0 || settled)) {
+        b.done = true;
+        b.outcome = 'holed';
+        b.endPos = { ...hole.cup.pos };
+      } else if ((speedAfter === 0 && Math.hypot(ax, az) <= decel + 1e-9) || settled) {
+        b.done = true;
+        b.outcome = 'rest';
+        b.endPos = { ...b.pos };
+      } else {
+        anyActive = true;
+      }
+    }
+
+    if (!anyActive) {
+      finalStep = step;
+      break;
+    }
+  }
+
+  for (const b of balls) {
+    if (!b.done && b.touched) {
+      b.outcome = 'timeout';
+      b.endPos = { ...b.pos };
+    }
+  }
+
+  return buildResult(finalStep);
 }

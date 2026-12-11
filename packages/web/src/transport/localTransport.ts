@@ -1,7 +1,9 @@
 import {
+  chooseBotShot,
+  generateHole,
   JulfError,
   JulfMatch,
-  generateHole,
+  simulateShot,
   type JulfCommand,
   type JulfSnapshot,
 } from '@julf/engine';
@@ -14,21 +16,19 @@ import {
 } from './types';
 
 /**
- * Transporte LOCAL/standalone para jogar fora do Veyvox (página aberta por
- * cima, sem pai-host — GitHub Pages ou dev): roda a JulfMatch da engine
- * direto no navegador, com um convidado-bot simples para alternar turnos.
- * Multiplayer continua só no Veyvox; aqui o modo é solo contra o bot.
+ * Transporte LOCAL rápido (usado em testes e `?local`): roda a JulfMatch da
+ * engine direto no navegador com bots inteligentes (IA de pathfinding BFS).
  */
 
 const ME = { userId: 'local-host', name: 'Você' };
 const GUEST = { userId: 'local-guest', name: 'Convidado' };
 
-function toTransportError(e: unknown): TransportError {
+export function toTransportError(e: unknown): TransportError {
   if (e instanceof JulfError) return new TransportError(e.code, e.statusCode, e.code);
   return new TransportError(e instanceof Error ? e.message : 'erro', 500);
 }
 
-function parseBody(body: JulfCommandBody): JulfCommand {
+export function parseCommandBody(body: JulfCommandBody): JulfCommand {
   const type = body.type;
   const revision = typeof body.revision === 'number' ? body.revision : 0;
   switch (type) {
@@ -40,6 +40,18 @@ function parseBody(body: JulfCommandBody): JulfCommand {
       return { type: 'start', revision };
     case 'finishMatch':
       return { type: 'finishMatch', revision };
+    case 'addBot':
+      return {
+        type: 'addBot',
+        revision,
+        ...(typeof body.name === 'string' ? { name: body.name } : {}),
+      };
+    case 'removeBot':
+      return {
+        type: 'removeBot',
+        revision,
+        botId: String(body.botId ?? ''),
+      };
     case 'shoot':
       return {
         type: 'shoot',
@@ -52,6 +64,15 @@ function parseBody(body: JulfCommandBody): JulfCommand {
   }
 }
 
+export function estimateLastShotAnimMs(snap: JulfSnapshot): number {
+  const shot = snap.lastShot;
+  if (!shot || !snap.holeSeed || shot.holeIndex !== snap.holeIndex) return 900;
+  const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
+  const res = simulateShot(hole, shot.from, shot.angleRad, shot.power, shot.otherBalls);
+  const animMs = (res.trajectory.length / 60) * 1000;
+  return Math.min(3400, Math.max(850, Math.round(animMs) + 600));
+}
+
 export class LocalTransport implements JulfTransport {
   readonly mode = 'local' as const;
   private readonly context: JulfHostContextState;
@@ -60,7 +81,7 @@ export class LocalTransport implements JulfTransport {
   private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
   private disposed = false;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
-  private guestTimer: ReturnType<typeof setTimeout> | null = null;
+  private botTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.context = {
@@ -76,23 +97,19 @@ export class LocalTransport implements JulfTransport {
       reducedMotion: false,
       audio: { deafened: false, sfxVolume: 0.8 },
       focused: true,
-      capabilities: { ranking: false, bots: false },
+      capabilities: { ranking: false, bots: true },
     };
     this.match = new JulfMatch('local-room', 'local-channel', ME, {
       now: () => Date.now(),
       present: () => true,
       changed: () => this.emitInvalidated(),
     });
-    // Convidado entra para a partida poder começar sozinho no dev.
+    // Convidado entra para a partida poder começar sozinho no modo local.
     this.match.command(GUEST, { type: 'join' });
     this.tickTimer = setInterval(() => {
       if (this.disposed) return;
       this.match.tick();
-      // Timeout pode passar a vez ao convidado sem comando do host:
-      // agenda a tacada dele também nesse caminho.
-      if (this.match.snapshot().currentPlayerId === GUEST.userId) {
-        this.guestShootSoon();
-      }
+      this.scheduleBotIfNeeded();
     }, 1000);
   }
 
@@ -100,29 +117,46 @@ export class LocalTransport implements JulfTransport {
     for (const l of this.invalidationListeners) l();
   }
 
-  private guestShootSoon(): void {
-    if (this.guestTimer) return;
-    this.guestTimer = setTimeout(() => {
-      this.guestTimer = null;
+  private isBotTurn(snap: JulfSnapshot): boolean {
+    if (snap.phase !== 'playing' || !snap.currentPlayerId) return false;
+    const cur = snap.players.find((p) => p.userId === snap.currentPlayerId);
+    return !!cur && (cur.userId === GUEST.userId || !!cur.isBot);
+  }
+
+  private scheduleBotIfNeeded(): void {
+    if (this.botTimer || this.disposed) return;
+    const snap = this.match.snapshot();
+    if (!this.isBotTurn(snap)) return;
+    const delay = estimateLastShotAnimMs(snap);
+    this.botTimer = setTimeout(() => {
+      this.botTimer = null;
       if (this.disposed) return;
-      const snap = this.match.snapshot();
-      if (snap.phase !== 'playing' || snap.currentPlayerId !== GUEST.userId) return;
-      const guest = snap.players.find((p) => p.userId === GUEST.userId);
-      if (!guest || !snap.holeSeed) return;
-      const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
-      const dx = hole.cup.pos.x - guest.ball.x;
-      const dz = hole.cup.pos.z - guest.ball.z;
+      const curSnap = this.match.snapshot();
+      if (!this.isBotTurn(curSnap) || !curSnap.holeSeed || !curSnap.currentPlayerId) return;
+      const bot = curSnap.players.find((p) => p.userId === curSnap.currentPlayerId);
+      if (!bot) return;
+      const hole = generateHole(curSnap.holeSeed, curSnap.holeIndex).hole;
+      const shot = chooseBotShot(
+        hole,
+        bot.ball,
+        `${curSnap.holeSeed}:${bot.userId}:${curSnap.revision}`,
+      );
       try {
-        this.match.command(GUEST, {
-          type: 'shoot',
-          revision: snap.revision,
-          angleRad: Math.atan2(dz, dx),
-          power: 0.45,
-        });
+        this.match.command(
+          { userId: bot.userId, name: bot.name },
+          {
+            type: 'shoot',
+            revision: curSnap.revision,
+            angleRad: shot.angleRad,
+            power: shot.power,
+          },
+        );
       } catch {
-        /* convidado ignora erros no dev local */
+        /* ignora corrida de revisão */
       }
-    }, 1200);
+      // Se o próximo turno também for de um bot, agenda o próximo!
+      this.scheduleBotIfNeeded();
+    }, delay);
   }
 
   ready(): Promise<JulfHostContextState> {
@@ -143,8 +177,8 @@ export class LocalTransport implements JulfTransport {
 
   async sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
     try {
-      const snapshot = this.match.command(ME, parseBody(body));
-      if (snapshot.currentPlayerId === GUEST.userId) this.guestShootSoon();
+      const snapshot = this.match.command(ME, parseCommandBody(body));
+      this.scheduleBotIfNeeded();
       return snapshot;
     } catch (e) {
       throw toTransportError(e);
@@ -166,8 +200,6 @@ export class LocalTransport implements JulfTransport {
   }
 
   leaveRoom(): void {
-    // Sem host para desmontar a sessão: recarregar zera a partida local
-    // (senão "Sair" deixaria o jogador preso como espectador do bot).
     if (typeof window !== 'undefined') window.location.reload();
   }
 
@@ -176,7 +208,7 @@ export class LocalTransport implements JulfTransport {
   dispose(): void {
     this.disposed = true;
     if (this.tickTimer) clearInterval(this.tickTimer);
-    if (this.guestTimer) clearTimeout(this.guestTimer);
+    if (this.botTimer) clearTimeout(this.botTimer);
   }
 }
 

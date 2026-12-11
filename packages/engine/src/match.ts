@@ -38,6 +38,8 @@ export type JulfPhase = 'lobby' | 'playing' | 'finished';
 export interface JulfPlayer {
   userId: string;
   name: string;
+  /** Jogador controlado por IA (bot). */
+  isBot?: boolean;
   /** Saiu no meio da partida (continua no placar, sem turnos). */
   left: boolean;
   ball: Point2;
@@ -62,6 +64,8 @@ export interface JulfShotEvent {
   angleRad: number;
   power: number;
   from: Point2;
+  /** Bolas de outros jogadores em jogo no momento da tacada (para re-simular colisões). */
+  otherBalls?: { userId: string; pos: Point2 }[];
   outcome: 'rest' | 'holed' | 'water' | 'timeout';
   penaltyStrokes: number;
 }
@@ -101,7 +105,9 @@ export type JulfCommand =
   | { type: 'leave' }
   | { type: 'start'; revision: number }
   | { type: 'shoot'; revision: number; angleRad: number; power: number }
-  | { type: 'finishMatch'; revision: number };
+  | { type: 'finishMatch'; revision: number }
+  | { type: 'addBot'; revision: number; name?: string }
+  | { type: 'removeBot'; revision: number; botId: string };
 
 export interface JulfMatchDeps {
   now: () => number;
@@ -176,6 +182,7 @@ export class JulfMatch {
   private currentPlayerId: string | null = null;
   private lastShot: JulfShotEvent | null = null;
   private shotSeq = 0;
+  private botSeq = 0;
   private turnDeadlineAt: number | null = null;
   private finishNotified = false;
 
@@ -192,10 +199,11 @@ export class JulfMatch {
     this.players.set(hostPlayer.userId, this.freshPlayer(hostPlayer));
   }
 
-  private freshPlayer(person: JulfPerson): JulfPlayer {
+  private freshPlayer(person: JulfPerson, isBot = false): JulfPlayer {
     return {
       userId: person.userId,
       name: person.name,
+      ...(isBot ? { isBot: true } : {}),
       left: false,
       ball: { x: 0, z: 0 },
       strokes: 0,
@@ -263,7 +271,15 @@ export class JulfMatch {
       holeSeed: this.holeIndex > 0 ? `${this.roomId}:hole:${this.holeIndex}` : null,
       par: this.holeIndex > 0 ? this.par : 0,
       currentPlayerId: this.currentPlayerId,
-      lastShot: this.lastShot ? { ...this.lastShot, from: { ...this.lastShot.from } } : null,
+      lastShot: this.lastShot
+        ? {
+            ...this.lastShot,
+            from: { ...this.lastShot.from },
+            ...(this.lastShot.otherBalls
+              ? { otherBalls: this.lastShot.otherBalls.map((ob) => ({ userId: ob.userId, pos: { ...ob.pos } })) }
+              : {}),
+          }
+        : null,
       turnDeadlineAt: this.turnDeadlineAt,
     };
   }
@@ -287,6 +303,12 @@ export class JulfMatch {
           this.assertRevision(cmd.revision);
         }
         return this.finishMatch(person);
+      case 'addBot':
+        this.assertRevision(cmd.revision);
+        return this.addBot(person, cmd.name);
+      case 'removeBot':
+        this.assertRevision(cmd.revision);
+        return this.removeBot(person, cmd.botId);
     }
   }
 
@@ -347,11 +369,37 @@ export class JulfMatch {
     }
   }
 
+  private addBot(person: JulfPerson, customName?: string): JulfSnapshot {
+    this.touch(person);
+    if (this.phase !== 'lobby') throw new JulfError('julf_already_started', 409);
+    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
+    if (this.activeCount >= JULF_MAX_PLAYERS) {
+      throw new JulfError('julf_room_full', 409);
+    }
+    const seq = ++this.botSeq;
+    const botId = `bot-${seq}`;
+    const name = customName?.trim().slice(0, 24) || `Bot ${seq}`;
+    this.players.set(botId, this.freshPlayer({ userId: botId, name }, true));
+    this.bump(true);
+    return this.snapshot();
+  }
+
+  private removeBot(person: JulfPerson, botId: string): JulfSnapshot {
+    this.touch(person);
+    if (this.phase !== 'lobby') throw new JulfError('julf_already_started', 409);
+    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
+    const target = this.players.get(botId);
+    if (!target || !target.isBot) throw new JulfError('julf_not_found', 404);
+    this.players.delete(botId);
+    this.bump(true);
+    return this.snapshot();
+  }
+
   /** Marca como `left` quem não está mais no canal de voz (chamado no tick). */
   private pruneAbsent(): boolean {
     let changedAny = false;
     for (const p of [...this.players.values()]) {
-      if (p.left) continue;
+      if (p.left || p.isBot) continue;
       if (!this.deps.present(p.userId)) {
         this.removePlayer(p.userId);
         changedAny = true;
@@ -433,7 +481,11 @@ export class JulfMatch {
     }
 
     const from: Point2 = { ...p.ball };
-    const result = simulateShot(this.holeData, from, angleRad, power);
+    // Bolas de outros jogadores já em campo (não no tee intocado) participam de colisão!
+    const otherBalls = this.activePlayers()
+      .filter((q) => q.userId !== p.userId && q.holeStrokes > 0 && !q.holedHole && !q.pickedUpHole)
+      .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
+    const result = simulateShot(this.holeData, from, angleRad, power, otherBalls);
     p.holeStrokes++;
     p.strokes++;
     let penalty = 0;
@@ -451,6 +503,23 @@ export class JulfMatch {
       p.ball = { ...result.endPos };
     }
 
+    // Aplica deslocamentos em amigos que foram empurrados!
+    if (result.otherBalls) {
+      for (const [uid, obRes] of Object.entries(result.otherBalls)) {
+        const other = this.players.get(uid);
+        if (!other || other.left || other.holedHole || other.pickedUpHole) continue;
+        if (obRes.outcome === 'holed') {
+          other.holedHole = true;
+          other.holesCompleted++;
+          other.ball = { ...this.holeData.cup.pos };
+        } else if (obRes.outcome === 'water') {
+          // Se foi empurrado para a água, volta à posição anterior sem punir o amigo com tacada extra.
+        } else {
+          other.ball = { ...obRes.endPos };
+        }
+      }
+    }
+
     this.lastShot = {
       id: ++this.shotSeq,
       userId: person.userId,
@@ -458,6 +527,7 @@ export class JulfMatch {
       angleRad,
       power,
       from,
+      ...(otherBalls.length > 0 ? { otherBalls } : {}),
       outcome: result.outcome,
       penaltyStrokes: penalty,
     };
@@ -467,8 +537,8 @@ export class JulfMatch {
       p.holesCompleted++;
     }
 
-    this.bump(false);
     this.advanceTurn(person.userId);
+    this.bump(false);
     return this.snapshot();
   }
 
@@ -492,8 +562,8 @@ export class JulfMatch {
     p.pickedUpHole = true;
     p.holesCompleted++;
     const from = this.currentPlayerId;
-    this.bump(false);
     this.advanceTurn(from);
+    this.bump(false);
   }
 
   private finishMatch(person: JulfPerson): JulfSnapshot {

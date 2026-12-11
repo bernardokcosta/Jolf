@@ -99,9 +99,12 @@ export function App() {
   const lastShotId = snapshot?.lastShot?.id ?? null;
   const lastShotOutcome = snapshot?.lastShot?.outcome ?? null;
   const lastShotUserId = snapshot?.lastShot?.userId ?? null;
+  const currentHoleIndex = snapshot?.holeIndex ?? 0;
   useEffect(() => {
-    if (!lastShotId || !lastShotOutcome) return;
-    if (lastShotOutcome !== 'holed' && lastShotOutcome !== 'water') return;
+    if (!lastShotId || !lastShotOutcome || (lastShotOutcome !== 'holed' && lastShotOutcome !== 'water')) {
+      setShotToast(null);
+      return;
+    }
     const shooterName = snapshot?.players.find((p) => p.userId === lastShotUserId)?.name ?? '';
     const label = lastShotOutcome === 'holed' ? t.shotHoled : t.shotWater;
     setShotToast(shooterName ? `${shooterName} · ${label}` : label);
@@ -109,6 +112,10 @@ export function App() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastShotId]);
+
+  useEffect(() => {
+    setShotToast(null);
+  }, [currentHoleIndex]);
 
   if (standaloneMenu && !snapshot) {
     return (
@@ -173,10 +180,10 @@ export function App() {
       <header className="pointer-events-none absolute left-0 right-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 p-3">
         <div className="pointer-events-auto flex items-center gap-2.5">
           <div className="glass flex items-center gap-2.5 rounded-2xl px-3 py-2 shadow-lg">
-            <img src="./icon.png" alt="JULF" className="h-9 w-9 shrink-0 rounded-xl shadow" />
+            <img src="./icon.png" alt="JOLF" className="h-9 w-9 shrink-0 rounded-xl shadow" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-black leading-none tracking-wide">JULF</span>
+                <span className="text-base font-black leading-none tracking-wide">JOLF</span>
                 {context?.roomCode && (
                   <span className="rounded-md bg-white/12 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-widest text-accent-primary">
                     {context.roomCode}
@@ -615,8 +622,8 @@ export function App() {
           role="status"
           className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)]"
         >
-          <img src="./icon.png" alt="JULF" className="h-24 w-24 rounded-3xl shadow-2xl" />
-          <div className="text-3xl font-black tracking-wide">JULF</div>
+          <img src="./icon.png" alt="JOLF" className="h-24 w-24 rounded-3xl shadow-2xl" />
+          <div className="text-3xl font-black tracking-wide">JOLF</div>
           <div className="text-sm text-txt-secondary">{t.loading}</div>
         </div>
       )}

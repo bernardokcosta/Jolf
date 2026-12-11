@@ -94,7 +94,7 @@ export function StandaloneLobby({
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="flex items-center gap-2.5">
             <img src="./icon.png" alt="" className="h-11 w-11 rounded-2xl shadow-lg" />
-            <h1 className="text-3xl font-black tracking-wide">JULF</h1>
+            <h1 className="text-3xl font-black tracking-wide">JOLF</h1>
           </div>
         </div>
 

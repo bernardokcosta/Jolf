@@ -10,7 +10,7 @@ describe('App', () => {
     act(() => {
       root.render(<App />);
     });
-    expect(document.body.textContent).toContain('JULF');
+    expect(document.body.textContent).toContain('JOLF');
     await vi.waitFor(() => {
       expect(document.body.textContent).toMatch(/Criar nova sala|Create new room/);
     });

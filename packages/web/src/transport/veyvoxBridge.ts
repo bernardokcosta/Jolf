@@ -1,0 +1,245 @@
+import type { JulfSnapshot } from '@julf/engine';
+import {
+  TransportError,
+  type JulfCommandBody,
+  type JulfHostContextState,
+  type JulfTransport,
+} from './types';
+
+/**
+ * Bridge iframe <-> host do Veyvox, adaptada da bridge do Juno
+ * (protocolVersion 1): api_request/api_response para state+command,
+ * invalidação via ws do host, leave/minimize. Sem storage/ranking por ora.
+ */
+
+interface HostInitMessage {
+  type: 'host:init';
+  protocolVersion: 1;
+  gameId: string;
+  version: string;
+  roomId: string;
+  channelId: string;
+  spaceId: string;
+  user: {
+    id: string;
+    username: string;
+    displayName: string;
+    avatarUrl: string | null;
+  };
+  locale: string;
+  reducedMotion: boolean;
+  audio: { deafened: boolean; sfxVolume: number };
+  focused: boolean;
+  capabilities: { ranking: boolean; bots: boolean };
+}
+
+type HostMessage =
+  | HostInitMessage
+  | { type: 'host:ws_invalidated'; channelId: string; gameId: string; roomId?: string }
+  | { type: 'host:audio_changed'; deafened: boolean; sfxVolume: number }
+  | { type: 'host:focus_changed'; focused: boolean }
+  | { type: 'host:locale_changed'; locale: string }
+  | {
+      type: 'host:api_response';
+      requestId: string;
+      ok: boolean;
+      status: number;
+      data?: unknown;
+      error?: string;
+      code?: string;
+    };
+
+interface PendingApi {
+  resolve: (data: unknown) => void;
+  reject: (err: TransportError) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const REQUEST_TIMEOUT_MS = 15_000;
+
+export class VeyvoxBridgeTransport implements JulfTransport {
+  readonly mode = 'veyvox' as const;
+  private context: JulfHostContextState | null = null;
+  private readyPromise: Promise<JulfHostContextState>;
+  private resolveReady!: (ctx: JulfHostContextState) => void;
+  private rejectReady!: (err: Error) => void;
+  private nextRequestId = 1;
+  private readonly pendingApi = new Map<string, PendingApi>();
+  private readonly invalidationListeners = new Set<() => void>();
+  private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
+  private readonly hostWindow: Window;
+  private readonly targetWindow: Window;
+  private disposed = false;
+
+  constructor(hostWindow: Window = window, targetWindow: Window = window.parent) {
+    this.hostWindow = hostWindow;
+    this.targetWindow = targetWindow;
+    this.readyPromise = new Promise<JulfHostContextState>((resolve, reject) => {
+      this.resolveReady = resolve;
+      this.rejectReady = reject;
+    });
+    this.hostWindow.addEventListener('message', this.handleMessage);
+    this.post({ type: 'game:ready', protocolVersion: 1 });
+  }
+
+  private post(message: Record<string, unknown>): void {
+    if (this.disposed) return;
+    this.targetWindow.postMessage(message, '*');
+  }
+
+  private readonly handleMessage = (event: MessageEvent): void => {
+    if (this.disposed) return;
+    if (event.source !== this.targetWindow) return;
+    const msg = event.data as HostMessage | null;
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+    switch (msg.type) {
+      case 'host:init': {
+        this.context = {
+          mode: 'veyvox',
+          userId: msg.user.id,
+          username: msg.user.username,
+          displayName: msg.user.displayName,
+          avatarUrl: msg.user.avatarUrl,
+          roomId: msg.roomId,
+          channelId: msg.channelId,
+          spaceId: msg.spaceId,
+          locale: msg.locale,
+          reducedMotion: msg.reducedMotion,
+          audio: { ...msg.audio },
+          focused: msg.focused,
+          capabilities: { ...msg.capabilities },
+        };
+        this.resolveReady(this.context);
+        this.emitContext();
+        break;
+      }
+      case 'host:ws_invalidated': {
+        if (this.context && (!msg.roomId || msg.roomId === this.context.roomId)) {
+          for (const listener of this.invalidationListeners) listener();
+        }
+        break;
+      }
+      case 'host:audio_changed': {
+        if (this.context) {
+          this.context = {
+            ...this.context,
+            audio: { deafened: msg.deafened, sfxVolume: msg.sfxVolume },
+          };
+          this.emitContext();
+        }
+        break;
+      }
+      case 'host:focus_changed': {
+        if (this.context) {
+          this.context = { ...this.context, focused: msg.focused };
+          this.emitContext();
+        }
+        break;
+      }
+      case 'host:locale_changed': {
+        if (this.context) {
+          this.context = { ...this.context, locale: msg.locale };
+          this.emitContext();
+        }
+        break;
+      }
+      case 'host:api_response': {
+        const pending = this.pendingApi.get(msg.requestId);
+        if (!pending) return;
+        this.pendingApi.delete(msg.requestId);
+        clearTimeout(pending.timer);
+        if (msg.ok) {
+          pending.resolve(msg.data);
+        } else {
+          pending.reject(new TransportError(msg.error || 'Request failed', msg.status, msg.code));
+        }
+        break;
+      }
+    }
+  };
+
+  private emitContext(): void {
+    if (!this.context) return;
+    for (const listener of this.contextListeners) listener(this.context);
+  }
+
+  private apiRequest<T>(
+    endpoint: 'state' | 'command',
+    method: 'GET' | 'POST',
+    body?: unknown,
+  ): Promise<T> {
+    if (this.disposed) return Promise.reject(new TransportError('Transport disposed', 0));
+    const requestId = `req_${this.nextRequestId++}`;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingApi.delete(requestId);
+        reject(new TransportError('Request timeout', 504));
+      }, REQUEST_TIMEOUT_MS);
+      this.pendingApi.set(requestId, {
+        resolve: (data) => resolve(data as T),
+        reject,
+        timer,
+      });
+      this.post({
+        type: 'game:api_request',
+        requestId,
+        endpoint,
+        method,
+        ...(body !== undefined ? { body } : {}),
+      });
+    });
+  }
+
+  ready(): Promise<JulfHostContextState> {
+    return this.readyPromise;
+  }
+
+  getContext(): JulfHostContextState | null {
+    return this.context;
+  }
+
+  readState(): Promise<JulfSnapshot> {
+    return this.apiRequest<JulfSnapshot>('state', 'GET');
+  }
+
+  sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
+    return this.apiRequest<JulfSnapshot>('command', 'POST', body);
+  }
+
+  onInvalidated(listener: () => void): () => void {
+    this.invalidationListeners.add(listener);
+    return () => {
+      this.invalidationListeners.delete(listener);
+    };
+  }
+
+  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void {
+    this.contextListeners.add(listener);
+    return () => {
+      this.contextListeners.delete(listener);
+    };
+    }
+
+  leaveRoom(): void {
+    this.post({ type: 'game:leave_room' });
+  }
+
+  minimize(): void {
+    this.post({ type: 'game:minimize' });
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.hostWindow.removeEventListener('message', this.handleMessage);
+    for (const [, pending] of this.pendingApi) {
+      clearTimeout(pending.timer);
+      pending.reject(new TransportError('Transport disposed', 0));
+    }
+    this.pendingApi.clear();
+    this.invalidationListeners.clear();
+    this.contextListeners.clear();
+    this.rejectReady(new Error('Transport disposed'));
+  }
+}

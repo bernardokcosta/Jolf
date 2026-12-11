@@ -1,0 +1,330 @@
+import {
+  rectContains,
+  slopeAt,
+  surfaceAt,
+  type Hole,
+  type SurfaceKind,
+  type Sweeper,
+} from './hole.js';
+import type { Point2, Vec2 } from './types.js';
+
+/**
+ * Simulação determinística de UMA tacada a partir do repouso.
+ *
+ * Determinismo: passo fixo (SIM_DT) com subpassos de colisão quando a bola
+ * está rápida (anti-tunneling), nenhuma fonte de aleatoriedade, tempo só
+ * entra como step*SIM_DT (varredor). Servidor e clientes rodam o mesmo código;
+ * o servidor é a autoridade — o cliente anima a trajetória e corrige para o
+ * `endPos` do snapshot ao final. (Math.cos/sin/hypot são aproximações por
+ * especificação: microdiferenças entre motores são absorvidas por essa
+ * correção, não decidem o resultado.)
+ *
+ * Convenção de ângulo: radianos no plano XZ, 0 = +X, positivo rumo a +Z.
+ * O relógio do varredor é POR TACADA (t=0 na batida): o renderer deve usar
+ * o mesmo relógio durante a animação da tacada (M5).
+ */
+
+export const BALL_RADIUS = 0.22;
+export const SIM_DT = 1 / 120;
+export const MAX_SHOT_SPEED = 32;
+/** Teto de segurança para velocidade dentro da simulação (bumper/vento). */
+export const SPEED_CAP = 48;
+export const DEFAULT_WALL_RESTITUTION = 0.72;
+export const SWEEPER_RESTITUTION = 0.85;
+/** Gravidade efetiva sobre slopes: aceleração = -SLOPE_GRAVITY * gradiente. */
+export const SLOPE_GRAVITY = 12;
+/** Tracks a cada quantos passos entram na trajetória (120Hz -> 60 pontos/s). */
+export const TRAJECTORY_STRIDE = 2;
+export const MAX_STEPS = 30 * 120;
+/** Repouso por assentamento: janela de passos e deslocamento máximo nela. */
+const SETTLE_WINDOW_STEPS = 120;
+const SETTLE_RANGE = 0.08;
+/** Subpassos: nenhum deslocamento de colisão passa de BALL_RADIUS/2. */
+const MAX_SUBSTEPS = 16;
+
+export interface SurfaceParams {
+  /** Desaceleração de rolamento (u/s²). */
+  decel: number;
+}
+
+export const SURFACE_PARAMS: Record<SurfaceKind, SurfaceParams> = {
+  grass: { decel: 4 },
+  grassAlt: { decel: 4 },
+  sand: { decel: 12 },
+  ice: { decel: 0.6 },
+  water: { decel: 4 },
+};
+
+export type ShotOutcome = 'rest' | 'holed' | 'water' | 'timeout';
+
+export interface ShotResult {
+  outcome: ShotOutcome;
+  /** Posição final (no repouso, no buraco ou na entrada da água). */
+  endPos: Point2;
+  /** Trajetória amostrada; o último ponto é sempre o `endPos`. */
+  trajectory: Point2[];
+  /** Passos de simulação executados. */
+  steps: number;
+}
+
+const CUP_LIP_DECEL = 8;
+
+function closestPointOnSegment(p: Point2, a: Point2, b: Point2): Point2 {
+  const abx = b.x - a.x;
+  const abz = b.z - a.z;
+  const len2 = abx * abx + abz * abz;
+  if (len2 === 0) return { x: a.x, z: a.z };
+  let t = ((p.x - a.x) * abx + (p.z - a.z) * abz) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return { x: a.x + abx * t, z: a.z + abz * t };
+}
+
+/** Colide a bola (pos/vel mutáveis) com um segmento; devolve true se houve contato. */
+function collideSegment(
+  pos: Point2,
+  vel: Vec2,
+  segA: Point2,
+  segB: Point2,
+  restitution: number,
+): boolean {
+  const closest = closestPointOnSegment(pos, segA, segB);
+  let nx = pos.x - closest.x;
+  let nz = pos.z - closest.z;
+  const dist = Math.hypot(nx, nz);
+  if (dist >= BALL_RADIUS) return false;
+  if (dist > 1e-9) {
+    nx /= dist;
+    nz /= dist;
+  } else {
+    // Centro exatamente sobre o segmento: usa a normal do segmento,
+    // escolhendo o lado para onde a bola se move.
+    const abx = segB.x - segA.x;
+    const abz = segB.z - segA.z;
+    const len = Math.hypot(abx, abz) || 1;
+    nx = -abz / len;
+    nz = abx / len;
+    if (vel.x * nx + vel.z * nz > 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    pos.x = closest.x + nx * BALL_RADIUS;
+    pos.z = closest.z + nz * BALL_RADIUS;
+    const vn = vel.x * nx + vel.z * nz;
+    if (vn < 0) {
+      vel.x -= (1 + restitution) * vn * nx;
+      vel.z -= (1 + restitution) * vn * nz;
+    }
+    return true;
+  }
+  pos.x += nx * (BALL_RADIUS - dist);
+  pos.z += nz * (BALL_RADIUS - dist);
+  const vn = vel.x * nx + vel.z * nz;
+  if (vn < 0) {
+    vel.x -= (1 + restitution) * vn * nx;
+    vel.z -= (1 + restitution) * vn * nz;
+  }
+  return true;
+}
+
+function sweeperSegment(sweeper: Sweeper, time: number): { a: Point2; b: Point2 } {
+  const angle = sweeper.angle0 + sweeper.angularSpeed * time;
+  return {
+    a: sweeper.center,
+    b: {
+      x: sweeper.center.x + Math.cos(angle) * sweeper.length,
+      z: sweeper.center.z + Math.sin(angle) * sweeper.length,
+    },
+  };
+}
+
+export function simulateShot(
+  hole: Hole,
+  start: Point2,
+  angleRad: number,
+  power: number,
+): ShotResult {
+  if (!Number.isFinite(angleRad) || !Number.isFinite(power)) {
+    throw new Error('simulateShot: ângulo/potência não finitos');
+  }
+  const clampedPower = Math.max(0, Math.min(1, power));
+  const speed0 = clampedPower * MAX_SHOT_SPEED;
+
+  const pos: Point2 = { x: start.x, z: start.z };
+  const vel: Vec2 = { x: Math.cos(angleRad) * speed0, z: Math.sin(angleRad) * speed0 };
+  const trajectory: Point2[] = [{ ...pos }];
+  const stepPositions: Point2[] = [{ ...pos }];
+  // Motivos para aceitar "assentamento": contato recente ou 2+ reversões (oscilação).
+  let lastContactStep = -Infinity;
+  const reversalSteps: number[] = [];
+  let prevAccelSign = 0;
+
+  const finish = (outcome: ShotOutcome, endPos: Point2, step: number): ShotResult => {
+    const last = trajectory[trajectory.length - 1];
+    if (!last || last.x !== endPos.x || last.z !== endPos.z) {
+      trajectory.push({ ...endPos });
+    }
+    return { outcome, endPos: { ...endPos }, trajectory, steps: step };
+  };
+
+  // Tacada sem força: repouso imediato no tee.
+  if (speed0 === 0) {
+    return finish('rest', pos, 0);
+  }
+
+  for (let step = 1; step <= MAX_STEPS; step++) {
+    // Acelerações: ventiladores (zonas) + slope do terreno.
+    let ax = 0;
+    let az = 0;
+    for (const fan of hole.fans) {
+      if (rectContains(fan.rect, pos)) {
+        ax += fan.dir.x * fan.force;
+        az += fan.dir.z * fan.force;
+      }
+    }
+    const slope = slopeAt(hole, pos.x, pos.z);
+    ax += -SLOPE_GRAVITY * slope.x;
+    az += -SLOPE_GRAVITY * slope.z;
+
+    vel.x += ax * SIM_DT;
+    vel.z += az * SIM_DT;
+
+    // Fricção de rolamento da superfície (+ arrasto da borda do buraco).
+    const surface = surfaceAt(hole, pos.x, pos.z);
+    let decel = SURFACE_PARAMS[surface].decel;
+    const cupDistBefore = Math.hypot(pos.x - hole.cup.pos.x, pos.z - hole.cup.pos.z);
+    if (cupDistBefore < hole.cup.radius) decel += CUP_LIP_DECEL;
+    let speed = Math.hypot(vel.x, vel.z);
+    if (speed > 0) {
+      const capped = Math.min(speed, SPEED_CAP);
+      const newSpeed = Math.max(0, capped - decel * SIM_DT);
+      const scale = newSpeed / speed;
+      vel.x *= scale;
+      vel.z *= scale;
+      speed = newSpeed;
+    }
+
+    // Movimento em subpassos: garante < BALL_RADIUS/2 por subpasso em
+    // qualquer velocidade (sem túnel através de paredes finas). Ordem de
+    // colisão por subpasso: bumpers, varredores, paredes por último —
+    // um empurrão nunca termina dentro de uma parede.
+    const travel = speed * SIM_DT;
+    const substeps = Math.max(
+      1,
+      Math.min(MAX_SUBSTEPS, Math.ceil(travel / (BALL_RADIUS / 2)) || 1),
+    );
+    const subDt = SIM_DT / substeps;
+    let early: ShotResult | null = null;
+
+    for (let sub = 1; sub <= substeps; sub++) {
+      pos.x += vel.x * subDt;
+      pos.z += vel.z * subDt;
+      const subTime = (step - 1) * SIM_DT + sub * subDt;
+
+      for (const bumper of hole.bumpers) {
+        const dx = pos.x - bumper.pos.x;
+        const dz = pos.z - bumper.pos.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = BALL_RADIUS + bumper.radius;
+        if (dist > 1e-9 && dist < minDist) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          pos.x = bumper.pos.x + nx * minDist;
+          pos.z = bumper.pos.z + nz * minDist;
+          const vn = vel.x * nx + vel.z * nz;
+          if (vn < 0) {
+            lastContactStep = step;
+            vel.x -= 2 * vn * nx;
+            vel.z -= 2 * vn * nz;
+            const outSpeed = vel.x * nx + vel.z * nz;
+            const target = Math.min(bumper.power, SPEED_CAP);
+            if (outSpeed < target) {
+              vel.x += nx * (target - outSpeed);
+              vel.z += nz * (target - outSpeed);
+            }
+          }
+        }
+      }
+
+      for (const sweeper of hole.sweepers) {
+        if (sweeper.length <= 0) continue;
+        const seg = sweeperSegment(sweeper, subTime);
+        if (collideSegment(pos, vel, seg.a, seg.b, SWEEPER_RESTITUTION)) {
+          lastContactStep = step;
+        }
+      }
+
+      for (const wall of hole.walls) {
+        if (collideSegment(pos, vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {
+          lastContactStep = step;
+        }
+      }
+
+      // Água: encerra na entrada da zona.
+      if (surfaceAt(hole, pos.x, pos.z) === 'water') {
+        early = finish('water', pos, step);
+        break;
+      }
+
+      // Buraco: captura em movimento só com velocidade baixa.
+      const distToCup = Math.hypot(pos.x - hole.cup.pos.x, pos.z - hole.cup.pos.z);
+      const subSpeed = Math.hypot(vel.x, vel.z);
+      if (distToCup <= hole.cup.radius * 0.7 && subSpeed <= hole.cup.captureSpeed) {
+        early = finish('holed', hole.cup.pos, step);
+        break;
+      }
+    }
+    if (early) return early;
+
+    if (step % TRAJECTORY_STRIDE === 0) trajectory.push({ ...pos });
+    stepPositions.push({ ...pos });
+
+    // Assentamento: quase sem se mover por uma janela longa E com motivo
+    // para estar presa — contato recente (parede/varredor/bumper) ou 2+
+    // reversões velocidade×aceleração na janela (oscilação amortecendo).
+    // Sem o motivo, uma bola lenta no ápice de uma rampa suave seria dada
+    // como parada em vez de escorregar de volta (no ápice há só 1 reversão).
+    if (Math.hypot(ax, az) > 1e-6 && Math.hypot(vel.x, vel.z) > 0.05) {
+      const sign = vel.x * ax + vel.z * az >= 0 ? 1 : -1;
+      if (prevAccelSign !== 0 && sign !== prevAccelSign) reversalSteps.push(step);
+      prevAccelSign = sign;
+    }
+    let settled = false;
+    if (step > SETTLE_WINDOW_STEPS) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = stepPositions.length - 1 - SETTLE_WINDOW_STEPS; i < stepPositions.length; i++) {
+        const p = stepPositions[i]!;
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+      const rangeSmall = maxX - minX < SETTLE_RANGE && maxZ - minZ < SETTLE_RANGE;
+      const windowStart = step - SETTLE_WINDOW_STEPS;
+      const contactRecent = lastContactStep >= windowStart;
+      const reversalsRecent = reversalSteps.filter((s) => s >= windowStart).length;
+      settled = rangeSmall && (contactRecent || reversalsRecent >= 2);
+    }
+
+    const speedAfter = Math.hypot(vel.x, vel.z);
+    const distToCup = Math.hypot(pos.x - hole.cup.pos.x, pos.z - hole.cup.pos.z);
+
+    // Parou (ou assentou) com o centro dentro do raio do buraco: conta como
+    // embocada — inclusive a tacada fraca que morre no anel da borda.
+    if (distToCup <= hole.cup.radius && (speedAfter === 0 || settled)) {
+      return finish('holed', hole.cup.pos, step);
+    }
+
+    // Repouso: velocidade zerada pela fricção E a aceleração aplicada
+    // (slope/ventilador) não vence a fricção. Sem o segundo termo, a bola
+    // pararia no ápice de uma rampa em vez de descer de volta.
+    if (speedAfter === 0 && Math.hypot(ax, az) <= decel + 1e-9) {
+      return finish('rest', pos, step);
+    }
+
+    if (settled) {
+      return finish('rest', pos, step);
+    }
+  }
+
+  return finish('timeout', pos, MAX_STEPS);
+}

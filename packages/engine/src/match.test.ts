@@ -1,0 +1,321 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  JulfError,
+  JulfMatch,
+  computeStandings,
+  type JulfStanding,
+} from './match.js';
+
+function setup(voice: string[] | null = null) {
+  let now = 1_000_000;
+  const changed = vi.fn();
+  const finishes: JulfStanding[][] = [];
+  const match = new JulfMatch('room-1', 'chan-1', { userId: 'host', name: 'Host' }, {
+    now: () => now,
+    present: (userId) => voice === null || voice.includes(userId),
+    changed,
+    onFinish: (standings) => {
+      finishes.push(standings);
+    },
+  });
+  return {
+    match,
+    changed,
+    finishes,
+    advanceClock: (ms: number) => {
+      now += ms;
+    },
+    join: (userId: string, name = userId) =>
+      match.command({ userId, name }, { type: 'join' }),
+  };
+}
+
+const code = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (e) {
+    expect(e).toBeInstanceOf(JulfError);
+    return (e as JulfError).code;
+  }
+  throw new Error('esperava JulfError');
+};
+
+describe('JulfMatch', () => {
+  it('lobby: join exige voz, lotação e entrada', () => {
+    const { match, join } = setup(['host', 'u2']);
+    expect(code(() => join('u3'))).toBe('game_voice_required');
+    const snap = join('u2', 'Dois');
+    expect(snap.players.map((p) => p.userId)).toEqual(['host', 'u2']);
+    expect(code(() => join('u2'))).toBe('already_member');
+  });
+
+  it('start exige host, mínimo de jogadores e revisão certa', () => {
+    const { match, join } = setup();
+    const solo = match.snapshot();
+    expect(
+      code(() =>
+        match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: solo.revision }),
+      ),
+    ).toBe('julf_min_players');
+
+    join('u2');
+    const snap = join('u3');
+    expect(
+      code(() =>
+        match.command({ userId: 'u2', name: 'u2' }, { type: 'start', revision: snap.revision }),
+      ),
+    ).toBe('julf_not_host');
+    expect(
+      code(() =>
+        match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: 999 }),
+      ),
+    ).toBe('julf_stale_revision');
+
+    const started = match.command(
+      { userId: 'host', name: 'Host' },
+      { type: 'start', revision: snap.revision },
+    );
+    expect(started.phase).toBe('playing');
+    expect(started.holeIndex).toBe(1);
+    expect(started.holeSeed).toBe('room-1:hole:1');
+    expect(started.par).toBeGreaterThanOrEqual(2);
+    expect(started.currentPlayerId).toBe('host');
+  });
+
+  it('shoot: só o jogador da vez, conta tacada e alterna a vez', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    expect(
+      code(() =>
+        match.command(
+          { userId: 'u2', name: 'u2' },
+          { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0.3 },
+        ),
+      ),
+    ).toBe('julf_not_your_turn');
+
+    snap = match.command(
+      { userId: 'host', name: 'Host' },
+      { type: 'shoot', revision: snap.revision, angleRad: 0.2, power: 0 },
+    );
+    expect(snap.currentPlayerId).toBe('u2');
+    expect(snap.lastShot?.userId).toBe('host');
+    expect(snap.players.find((p) => p.userId === 'host')?.holeStrokes).toBe(1);
+
+    expect(
+      code(() =>
+        match.command(
+          { userId: 'u2', name: 'u2' },
+          { type: 'shoot', revision: snap.revision, angleRad: 0, power: 1.5 },
+        ),
+      ),
+    ).toBe('invalid_body');
+  });
+
+  it('teto de tacadas recolhe e, com todos fora, avança o buraco', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    // 10 tacadas de potência zero por jogador (20 no total) estouram o teto dos dois.
+    for (let i = 0; i < 20; i++) {
+      const shooter = snap.currentPlayerId!;
+      snap = match.command(
+        { userId: shooter, name: shooter },
+        { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+      );
+    }
+    expect(snap.holeIndex).toBe(2);
+    expect(snap.holeSeed).toBe('room-1:hole:2');
+    for (const p of snap.players) {
+      expect(p.holesCompleted).toBe(1);
+      expect(p.holeStrokes).toBe(0);
+      expect(p.strokes).toBe(10);
+    }
+  });
+
+  it('tick: turno estourado recolhe o jogador atual', () => {
+    const { match, join, advanceClock } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    advanceClock(31_000);
+    match.tick();
+    snap = match.snapshot();
+    const host = snap.players.find((p) => p.userId === 'host')!;
+    expect(host.pickedUpHole).toBe(true);
+    // Timeout cobra o restante até o teto: ficar parado nunca sai de graça.
+    expect(host.holeStrokes).toBe(10);
+    expect(host.strokes).toBe(10);
+    expect(snap.currentPlayerId).toBe('u2');
+  });
+
+  it('todos saindo no meio da partida não trava nem avança buraco infinito', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'leave' });
+    expect(() => {
+      snap = match.command({ userId: 'u2', name: 'u2' }, { type: 'leave' });
+    }).not.toThrow();
+    expect(snap.holeIndex).toBe(1);
+    expect(snap.currentPlayerId).toBeNull();
+    expect(match.activeCount).toBe(0);
+  });
+
+  it('tick poda quem sumiu do canal de voz (sem leave explícito)', () => {
+    const voice = ['host', 'u2'];
+    const { match, join } = setup(voice);
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    voice.splice(voice.indexOf('u2'), 1);
+    match.tick();
+    snap = match.snapshot();
+    expect(snap.players.find((p) => p.userId === 'u2')?.left).toBe(true);
+    expect(snap.currentPlayerId).toBe('host');
+  });
+
+  it('leave no lobby transfere a hostilidade; leave jogando passa a vez', () => {
+    const { match, join } = setup();
+    join('u2');
+    join('u3');
+    let snap = match.command({ userId: 'host', name: 'Host' }, { type: 'leave' });
+    expect(snap.hostId).toBe('u2');
+    snap = match.command({ userId: 'u2', name: 'u2' }, { type: 'start', revision: snap.revision });
+    expect(snap.currentPlayerId).toBe('u2');
+
+    snap = match.command({ userId: 'u2', name: 'u2' }, { type: 'leave' });
+    expect(snap.currentPlayerId).toBe('u3');
+    expect(snap.players.find((p) => p.userId === 'u2')?.left).toBe(true);
+    expect(snap.hostId).toBe('u3');
+  });
+
+  it('finishMatch liquida uma vez com standings corretos', () => {
+    const { match, join, finishes } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    // host dá 2 tacadas, u2 dá 1.
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 });
+    snap = match.command({ userId: 'u2', name: 'u2' }, { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 });
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 });
+
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'finishMatch', revision: snap.revision });
+    expect(snap.phase).toBe('finished');
+    expect(finishes).toHaveLength(1);
+    // Ninguém fechou buraco: todos abandoned, place null, xp 0.
+    for (const s of finishes[0]!) {
+      expect(s.place).toBeNull();
+      expect(s.outcome).toBe('abandoned');
+      expect(s.xp).toBe(0);
+    }
+
+    // Repetir o comando não liquida de novo.
+    match.command({ userId: 'host', name: 'Host' }, { type: 'finishMatch', revision: snap.revision });
+    expect(finishes).toHaveLength(1);
+  });
+
+  it('encerrar após completar o buraco atual não dá vantagem: ranking só conta buracos fechados', () => {
+    const { match, join, finishes } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+
+    // Buraco 1: os dois recolhem com 10 tacadas (buraco fecha p/ todos).
+    for (let i = 0; i < 20; i++) {
+      const shooter = snap.currentPlayerId!;
+      snap = match.command(
+        { userId: shooter, name: shooter },
+        { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+      );
+    }
+    expect(snap.holeIndex).toBe(2);
+
+    // Buraco 2: host recolhe com 10 tacadas (completa o buraco atual);
+    // u2 ainda está jogando o mesmo buraco.
+    for (let i = 0; i < 19; i++) {
+      const shooter = snap.currentPlayerId!;
+      snap = match.command(
+        { userId: shooter, name: shooter },
+        { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+      );
+    }
+    const hostState = snap.players.find((p) => p.userId === 'host')!;
+    expect(hostState.pickedUpHole).toBe(true);
+    expect(hostState.holesCompleted).toBe(2);
+
+    // Host encerra NA HORA: o buraco 2 dele não conta (ainda aberto p/ u2).
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'finishMatch', revision: snap.revision });
+    expect(finishes).toHaveLength(1);
+    // Empate no único buraco fechado (10 tacadas cada): os dois em 1º.
+    expect(finishes[0]).toHaveLength(2);
+    for (const s of finishes[0]!) {
+      expect(s.place).toBe(1);
+      expect(s.score).toBe(10);
+      expect(s.xp).toBe(100);
+    }
+  });
+
+  it('computeStandings: empate divide o lugar e xp segue a tabela', () => {
+    const mk = (userId: string, strokes: number, holesCompleted: number) => ({
+      userId,
+      name: userId,
+      left: false,
+      ball: { x: 0, z: 0 },
+      strokes,
+      holeStrokes: 0,
+      holedHole: false,
+      pickedUpHole: false,
+      holesCompleted,
+      closedHoles: holesCompleted,
+      closedHoleStrokes: strokes,
+    });
+    const standings = computeStandings([
+      mk('a', 10, 2),
+      mk('b', 10, 2),
+      mk('c', 12, 2),
+    ]);
+    expect(standings.map((s) => [s.userId, s.place, s.xp])).toEqual([
+      ['a', 1, 100],
+      ['b', 1, 100],
+      ['c', 3, 50],
+    ]);
+  });
+
+  it('computeStandings: abandonado vai ao fim com place null, nunca à frente', () => {
+    const mk = (userId: string, strokes: number, holesCompleted: number) => ({
+      userId,
+      name: userId,
+      left: false,
+      ball: { x: 0, z: 0 },
+      strokes,
+      holeStrokes: 0,
+      holedHole: false,
+      pickedUpHole: false,
+      holesCompleted,
+      closedHoles: holesCompleted,
+      closedHoleStrokes: strokes,
+    });
+    const standings = computeStandings([
+      mk('saiu-cedo', 0, 0),
+      mk('completou', 10, 1),
+      mk('jogou-mais', 25, 3),
+    ]);
+    // Mais buracos completados vence, independente das tacadas.
+    expect(standings.map((s) => [s.userId, s.place])).toEqual([
+      ['jogou-mais', 1],
+      ['completou', 2],
+      ['saiu-cedo', null],
+    ]);
+    expect(standings[2]!.xp).toBe(0);
+    expect(standings[2]!.outcome).toBe('abandoned');
+  });
+});

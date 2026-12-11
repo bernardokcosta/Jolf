@@ -1,0 +1,45 @@
+# AGENTS.md — JULF (Jolf)
+
+Original, self-hosted 3D mini golf game for 2–6 players (`AGPL-3.0-only`). Built as a runtime plugin for [Veyvox](https://github.com/bernardokcosta/veyvox) voice channels and playable standalone (solo vs bot) in the browser via GitHub Pages. TypeScript strict monorepo: pnpm 10 workspaces, Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
+
+## Commands
+
+```bash
+pnpm install
+pnpm typecheck                        # tsc --noEmit across engine, server-plugin, web
+pnpm test                             # Vitest across all packages
+pnpm build                            # engine → server-plugin (esbuild) → web (vite); order matters
+pnpm --filter @julf/web build:pages   # standalone GitHub Pages build (--base=/Jolf/)
+pnpm pack:plugin                      # packs dist/julf-plugin-<version>.tar.gz + updates manifest.json
+```
+
+CI (`ci.yml`) runs `typecheck`, `test`, `build`, `pack:plugin`, then `build:pages` on Node 24 (pack before pages because the Pages build overwrites `web/dist` and the pack guard rejects it). Tagging `v*` triggers `release.yml`, which uploads `julf-plugin-<version>.tar.gz` to GitHub Releases. Pushing to `main` triggers `pages.yml` to deploy `https://bernardokcosta.github.io/Jolf/`.
+
+## Layout
+
+```text
+packages/engine/        — Pure deterministic physics, procedural hole generator, match rules (@julf/engine)
+packages/server-plugin/ — VeyvoxGameServerPlugin adapter bundled to single-file dist/server.mjs (@julf/server-plugin)
+packages/web/           — React 19 + Vite + Tailwind 3 + Zustand 5 + Three.js UI (@julf/web)
+                          src/transport/veyvoxBridge.ts  (opaque iframe postMessage bridge)
+                          src/transport/localTransport.ts (standalone solo vs bot, in-browser engine)
+scripts/pack-plugin.mjs — Deterministic USTAR/PAX .tar.gz packager + manifest.json updater
+manifest.json           — Veyvox GameManifest v1 pointer (URL + SHA-256 + sizeBytes)
+assets/                 — source art; the served copy lives in packages/web/public/assets
+```
+
+## Gotchas (read before touching code)
+
+- **`packages/engine` must stay isomorphic (Node + browser) and deterministic.** No Node built-ins, no `Math.random`, no wall-clock reads: fixed-step simulation, seeded RNG only, time enters the sim as `step * SIM_DT`. The server is the authority; clients re-simulate the shot locally for animation and snap to the snapshot's `endPos`.
+- **`packages/server-plugin/dist/server.mjs` must have zero external runtime dependencies.** Veyvox loads it directly without `pnpm install`. Keep `esbuild --bundle` self-contained.
+- **Asset URLs in `packages/web` must stay relative (`./assets/...`).** The same bundle is served by Veyvox under its plugin asset route and on GitHub Pages under `/Jolf/`. (The Pages build rewrites only the entry script/css to the `/Jolf/` base.)
+- **`build:pages` overwrites `packages/web/dist`.** Before `pnpm pack:plugin`, regenerate the normal plugin build with `pnpm build`; the pack script refuses a Pages-flavored dist (absolute `/Jolf/` entry assets). CI therefore packs **before** running `build:pages`.
+- **Opaque iframe sandbox in Veyvox.** Never access host storage directly; route state/commands through `transport` (`postMessage`).
+- **Keep `manifest.json` SHA-256 synced with the GitHub Release asset.** After `release.yml` uploads `julf-plugin-<version>.tar.gz` on Linux, verify the release asset's `sha256` and `size` match `manifest.json` on `main` (gzip output on Linux vs. Windows can differ by OS header byte).
+
+## Rules
+
+- **TypeScript strict, no `any` in engine/server code. Complete implementations only** — no placeholders or TODO stubs.
+- **License compatibility:** `AGPL-3.0-only`. Any new dependency must be permissive (`MIT`/`ISC`/`Apache-2.0`/`BSD`) or weak-copyleft at arm's length.
+- **Server is the authority:** clients only send `{angleRad, power}` + revision; never trust client-supplied positions or scores.
+- **Release checklist:** `pnpm typecheck` + `pnpm test` + `pnpm build` + `pnpm --filter @julf/web build:pages` + `pnpm pack:plugin` all exit 0 before tagging a new `vX.Y.Z` release (then rebuild normal + repack so the committed `manifest.json` matches the plugin build).

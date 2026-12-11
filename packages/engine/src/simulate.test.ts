@@ -1,0 +1,244 @@
+import { describe, expect, it } from 'vitest';
+import { heightAt, type Hole } from './hole.js';
+import { simulateShot } from './simulate.js';
+
+function baseHole(overrides: Partial<Hole> = {}): Hole {
+  return {
+    bounds: { minX: 0, maxX: 20, minZ: 0, maxZ: 12 },
+    tee: { x: 2, z: 6 },
+    cup: { pos: { x: 18, z: 6 }, radius: 0.45, captureSpeed: 5 },
+    walls: [],
+    bumpers: [],
+    fans: [],
+    surfaces: [],
+    heights: [],
+    sweepers: [],
+    ...overrides,
+  };
+}
+
+const FULL: Hole = baseHole({
+  surfaces: [{ rect: { minX: 0, maxX: 40, minZ: 0, maxZ: 12 }, surface: 'ice' }],
+});
+
+describe('simulateShot', () => {
+  it('é determinística: mesma entrada, mesma saída', () => {
+    const hole = baseHole({
+      walls: [{ a: { x: 10, z: 0 }, b: { x: 10, z: 12 } }],
+    });
+    const a = simulateShot(hole, { x: 2, z: 6 }, 0.3, 0.5);
+    const b = simulateShot(hole, { x: 2, z: 6 }, 0.3, 0.5);
+    expect(a).toEqual(b);
+    expect(a.trajectory[0]).toEqual({ x: 2, z: 6 });
+  });
+
+  it('potência zero termina em repouso no tee', () => {
+    const r = simulateShot(baseHole(), { x: 2, z: 6 }, 1, 0);
+    expect(r.outcome).toBe('rest');
+    expect(r.steps).toBe(0);
+    expect(r.endPos).toEqual({ x: 2, z: 6 });
+  });
+
+  it('rejeita entrada não finita', () => {
+    expect(() => simulateShot(baseHole(), { x: 2, z: 6 }, Number.NaN, 0.5)).toThrow();
+    expect(() => simulateShot(baseHole(), { x: 2, z: 6 }, 0, Number.POSITIVE_INFINITY)).toThrow();
+  });
+
+  it('quica numa parede e volta', () => {
+    const hole = baseHole({ walls: [{ a: { x: 10, z: 0 }, b: { x: 10, z: 12 } }] });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5);
+    const maxX = Math.max(...r.trajectory.map((p) => p.x));
+    expect(maxX).toBeLessThan(10.3);
+    expect(maxX).toBeGreaterThan(9.5);
+    expect(r.endPos.x).toBeLessThan(9);
+  });
+
+  it('atrito: areia para perto, gelo desliza longe', () => {
+    const mk = (surface: 'sand' | 'grass' | 'ice') =>
+      baseHole({
+        surfaces: [{ rect: FULL.bounds, surface }],
+        bounds: { minX: 0, maxX: 60, minZ: 0, maxZ: 12 },
+      });
+    const sand = simulateShot(mk('sand'), { x: 2, z: 6 }, 0, 0.25);
+    const grass = simulateShot(mk('grass'), { x: 2, z: 6 }, 0, 0.25);
+    const ice = simulateShot(mk('ice'), { x: 2, z: 6 }, 0, 0.25);
+    expect(sand.endPos.x).toBeLessThan(grass.endPos.x);
+    expect(ice.endPos.x).toBeGreaterThan(grass.endPos.x + 10);
+  });
+
+  it('ventilador empurra a bolinha para o lado', () => {
+    const hole = baseHole({
+      fans: [
+        {
+          rect: { minX: 8, maxX: 20, minZ: 0, maxZ: 12 },
+          dir: { x: 0, z: -1 },
+          force: 14,
+        },
+      ],
+    });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    expect(r.endPos.z).toBeLessThan(4);
+  });
+
+  it('bumper devolve a bola com impulso mínimo', () => {
+    const shot = { x: 2, z: 6 };
+    const plain = simulateShot(baseHole(), shot, 0, 0.35);
+    const withBumper = simulateShot(
+      baseHole({ bumpers: [{ pos: { x: 10, z: 6 }, radius: 0.5, power: 10 }] }),
+      shot,
+      0,
+      0.35,
+    );
+    expect(withBumper.endPos.x).toBeLessThan(plain.endPos.x - 3);
+  });
+
+  it('cai no buraco com velocidade baixa', () => {
+    const hole = baseHole({ cup: { pos: { x: 8, z: 6 }, radius: 0.45, captureSpeed: 5 } });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.25);
+    expect(r.outcome).toBe('holed');
+    expect(r.endPos).toEqual({ x: 8, z: 6 });
+    // A trajetória sempre termina no endPos (inclusive o centro do cup).
+    expect(r.trajectory[r.trajectory.length - 1]).toEqual(r.endPos);
+  });
+
+  it('tacada fraca que para dentro do raio do buraco também emboca', () => {
+    const hole = baseHole({ cup: { pos: { x: 4, z: 6 }, radius: 0.45, captureSpeed: 5 } });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.12);
+    expect(r.outcome).toBe('holed');
+  });
+
+  it('passa raspando pelo buraco com velocidade alta (lip-out)', () => {
+    const hole = baseHole({ cup: { pos: { x: 8, z: 6 }, radius: 0.45, captureSpeed: 5 } });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.625);
+    expect(r.outcome).not.toBe('holed');
+    const minCupDist = Math.min(
+      ...r.trajectory.map((p) => Math.hypot(p.x - 8, p.z - 6)),
+    );
+    expect(minCupDist).toBeLessThan(0.35);
+    expect(r.endPos.x).toBeGreaterThan(11);
+  });
+
+  it('água encerra a tacada na entrada da zona', () => {
+    const hole = baseHole({
+      surfaces: [
+        { rect: { minX: 10, maxX: 12, minZ: 0, maxZ: 12 }, surface: 'water' },
+      ],
+    });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    expect(r.outcome).toBe('water');
+    expect(r.endPos.x).toBeGreaterThanOrEqual(9.8);
+    expect(r.endPos.x).toBeLessThan(11);
+  });
+
+  it('rampa: sobe, perde velocidade e volta', () => {
+    const hole = baseHole({
+      heights: [
+        {
+          rect: { minX: 6, maxX: 14, minZ: 0, maxZ: 12 },
+          height0: 0,
+          gradX: 0.5,
+          gradZ: 0,
+        },
+      ],
+    });
+    expect(heightAt(hole, 10, 6)).toBeCloseTo(2);
+    expect(heightAt(hole, 2, 6)).toBe(0);
+
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.3125);
+    const maxX = Math.max(...r.trajectory.map((p) => p.x));
+    expect(maxX).toBeGreaterThan(8);
+    expect(r.endPos.x).toBeLessThan(6.5);
+  });
+
+  it('não atravessa parede nem em potência máxima (anti-tunneling)', () => {
+    const hole = baseHole({ walls: [{ a: { x: 10, z: 0 }, b: { x: 10, z: 12 } }] });
+    for (let i = 0; i < 50; i++) {
+      const startX = 2 + i * 0.00133;
+      const r = simulateShot(hole, { x: startX, z: 6 }, 0, 1);
+      const maxX = Math.max(...r.trajectory.map((p) => p.x));
+      expect(maxX).toBeLessThan(10.25);
+      expect(r.endPos.x).toBeLessThan(10);
+    }
+  });
+
+  it('vento empurrando contra a parede assenta em repouso (sem timeout)', () => {
+    const hole = baseHole({
+      walls: [{ a: { x: 0, z: 2 }, b: { x: 20, z: 2 } }],
+      fans: [
+        {
+          rect: { minX: 0, maxX: 20, minZ: 0, maxZ: 12 },
+          dir: { x: 0, z: -1 },
+          force: 14,
+        },
+      ],
+    });
+    const r = simulateShot(hole, { x: 10, z: 6 }, -Math.PI / 2, 0.3);
+    expect(r.outcome).toBe('rest');
+    expect(r.steps).toBeLessThan(3600);
+    expect(r.endPos.z).toBeCloseTo(2.22, 1);
+  });
+
+  it('vale em V: oscilação amortecida assenta no fundo', () => {
+    const hole = baseHole({
+      heights: [
+        { rect: { minX: 0, maxX: 10, minZ: 0, maxZ: 12 }, height0: 4, gradX: -0.4, gradZ: 0 },
+        { rect: { minX: 10, maxX: 20, minZ: 0, maxZ: 12 }, height0: 0, gradX: 0.4, gradZ: 0 },
+      ],
+    });
+    const r = simulateShot(hole, { x: 8, z: 6 }, 0, 0.15);
+    expect(r.outcome).toBe('rest');
+    expect(r.steps).toBeLessThan(3600);
+    expect(Math.abs(r.endPos.x - 10)).toBeLessThan(1.2);
+    expect(r.trajectory[r.trajectory.length - 1]).toEqual(r.endPos);
+  });
+
+  it('rampa suave de gelo: sobe ao ápice e escorrega de volta (sem assentamento falso)', () => {
+    const hole = baseHole({
+      bounds: { minX: 0, maxX: 40, minZ: 0, maxZ: 12 },
+      cup: { pos: { x: 39, z: 11 }, radius: 0.45, captureSpeed: 5 },
+      surfaces: [
+        { rect: { minX: 0, maxX: 30, minZ: 0, maxZ: 12 }, surface: 'ice' },
+      ],
+      heights: [
+        { rect: { minX: 6, maxX: 30, minZ: 0, maxZ: 12 }, height0: 0, gradX: 0.07, gradZ: 0 },
+      ],
+    });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.2);
+    const maxX = Math.max(...r.trajectory.map((p) => p.x));
+    expect(maxX).toBeGreaterThan(15);
+    expect(r.outcome).toBe('rest');
+    expect(r.endPos.x).toBeLessThan(6);
+  });
+
+  it('rampa de grama no limite do assentamento também volta', () => {
+    const hole = baseHole({
+      bounds: { minX: 0, maxX: 40, minZ: 0, maxZ: 12 },
+      cup: { pos: { x: 39, z: 11 }, radius: 0.45, captureSpeed: 5 },
+      heights: [
+        { rect: { minX: 6, maxX: 30, minZ: 0, maxZ: 12 }, height0: 0, gradX: 0.34, gradZ: 0 },
+      ],
+    });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5);
+    const maxX = Math.max(...r.trajectory.map((p) => p.x));
+    expect(maxX).toBeGreaterThan(18);
+    expect(r.outcome).toBe('rest');
+    expect(r.endPos.x).toBeLessThan(6.5);
+  });
+
+  it('varredor bloqueia e reflete a bolinha', () => {
+    const hole = baseHole({
+      sweepers: [
+        {
+          center: { x: 10, z: 6 },
+          length: 3,
+          angle0: Math.PI / 2,
+          angularSpeed: 0,
+        },
+      ],
+    });
+    const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.4);
+    const maxX = Math.max(...r.trajectory.map((p) => p.x));
+    expect(maxX).toBeLessThan(10.3);
+    expect(r.endPos.x).toBeLessThan(9);
+  });
+});

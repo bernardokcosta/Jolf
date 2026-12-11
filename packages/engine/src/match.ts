@@ -1,3 +1,4 @@
+import { BOT_ROSTER } from './bot.js';
 import { generateHole } from './generator.js';
 import type { Hole } from './hole.js';
 import { simulateShot } from './simulate.js';
@@ -399,7 +400,8 @@ export class JulfMatch {
     }
     const seq = ++this.botSeq;
     const botId = `bot-${seq}`;
-    const name = customName?.trim().slice(0, 24) || `Bot ${seq}`;
+    const rosterEntry = BOT_ROSTER[(seq - 1) % BOT_ROSTER.length]!;
+    const name = customName?.trim().slice(0, 24) || rosterEntry.name;
     this.players.set(botId, this.freshPlayer({ userId: botId, name }, true));
     this.bump(true);
     return this.snapshot();

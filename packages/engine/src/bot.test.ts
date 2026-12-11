@@ -25,4 +25,13 @@ describe('chooseBotShot', () => {
       expect(res.outcome).not.toBe('water');
     }
   });
+
+  it('4 bots diferentes têm personalidades distintas e não jogam sempre no mesmo lugar', () => {
+    const { hole } = generateHole('personality-check', 1);
+    const shots = ['bot-1:Sniper', 'bot-2:Tabelinha', 'bot-3:Canhão', 'bot-4:Trombadinha'].map(
+      (id) => chooseBotShot(hole, hole.tee, `h1:${id}:1`),
+    );
+    const unique = new Set(shots.map((s) => `${s.angleRad.toFixed(2)},${s.power.toFixed(2)}`));
+    expect(unique.size).toBeGreaterThanOrEqual(3);
+  });
 });

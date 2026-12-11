@@ -1,19 +1,57 @@
 import { surfaceAt, type Hole } from './hole.js';
 import { SeededRng } from './rng.js';
-import { BALL_RADIUS, MAX_SHOT_SPEED, simulateShot } from './simulate.js';
+import {
+  BALL_RADIUS,
+  MAX_SHOT_SPEED,
+  simulateShot,
+  type OtherBallInput,
+} from './simulate.js';
 import type { Point2 } from './types.js';
 
 /**
- * IA determinística de bot para o JULF.
+ * IA determinística de bots com 6 personalidades distintas para o JULF.
  *
- * 1. Constrói um campo de distância BFS a partir do cup na grade fina (0.5u),
- *    respeitando paredes, bumpers e água.
- * 2. A partir da posição da bola, segue o gradiente do campo BFS até encontrar
- *    o ponto mais distante com linha de visão livre (ou próximo canto).
- * 3. Testa um conjunto compacto de pares (ângulo, potência) via `simulateShot`
- *    (tiro direto ao waypoint, variações laterais para tabelar, e putt curto)
- *    e escolhe o melhor resultado (embocar > menor distância BFS > evitar água).
+ * Cada bot tem estilo próprio (preciso, tabelas/rebote, agressivo, provocador
+ * que tenta empurrar adversários, estrategista que busca linha de visão pro
+ * próximo putt, ou criativo que explora rotas alternativas em bifurcações).
+ * Assim 4 bots na mesma sala jogam de jeitos visivelmente diferentes!
  */
+
+export type BotPersonality =
+  | 'sniper'
+  | 'trickster'
+  | 'aggressive'
+  | 'chaos'
+  | 'strategist'
+  | 'lucky';
+
+export const BOT_ROSTER: readonly { name: string; personality: BotPersonality }[] = [
+  { name: 'Sniper', personality: 'sniper' },
+  { name: 'Tabelinha', personality: 'trickster' },
+  { name: 'Canhão', personality: 'aggressive' },
+  { name: 'Trombadinha', personality: 'chaos' },
+  { name: 'Maestro', personality: 'strategist' },
+  { name: 'Ziguezague', personality: 'lucky' },
+];
+
+export function personalityForBot(seedOrId: string): BotPersonality {
+  const lower = seedOrId.toLowerCase();
+  for (const entry of BOT_ROSTER) {
+    if (lower.includes(entry.personality) || lower.includes(entry.name.toLowerCase())) {
+      return entry.personality;
+    }
+  }
+  const m = /bot-(\d+)/i.exec(seedOrId);
+  if (m) {
+    const idx = Math.max(0, Number(m[1]) - 1) % BOT_ROSTER.length;
+    return BOT_ROSTER[idx]!.personality;
+  }
+  let hash = 0;
+  for (let i = 0; i < seedOrId.length; i++) {
+    hash = (hash * 31 + seedOrId.charCodeAt(i)) | 0;
+  }
+  return BOT_ROSTER[Math.abs(hash) % BOT_ROSTER.length]!.personality;
+}
 
 const STEP = 0.5;
 const DIRS: readonly [number, number][] = [
@@ -36,7 +74,14 @@ interface NavGrid {
   blocked: Uint8Array;
 }
 
-function pointSegDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+function pointSegDist(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
   const dx = bx - ax;
   const dz = bz - az;
   const len2 = dx * dx + dz * dz;
@@ -45,12 +90,13 @@ function pointSegDist(px: number, pz: number, ax: number, az: number, bx: number
   return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
-function buildNavGrid(hole: Hole): NavGrid {
+function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
   const cols = Math.max(1, Math.floor((hole.bounds.maxX - hole.bounds.minX) / STEP));
   const rows = Math.max(1, Math.floor((hole.bounds.maxZ - hole.bounds.minZ) / STEP));
   const blocked = new Uint8Array(cols * rows);
   const dist = new Float32Array(cols * rows);
   dist.fill(Infinity);
+  const midZ = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
 
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -86,7 +132,6 @@ function buildNavGrid(hole: Hole): NavGrid {
   blocked[goalIdx] = 0;
   dist[goalIdx] = 0;
 
-  // SPFA com flag inQueue em grade 8-conectada para distância real ao buraco sem explosão de fila.
   const inQueue = new Uint8Array(cols * rows);
   const queue: number[] = [goalIdx];
   inQueue[goalIdx] = 1;
@@ -103,11 +148,16 @@ function buildNavGrid(hole: Hole): NavGrid {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const nIdx = ny * cols + nx;
       if (blocked[nIdx]) continue;
-      // Evita cortar quinas na diagonal.
       if (dx !== 0 && dz !== 0) {
         if (blocked[cy * cols + nx] || blocked[ny * cols + cx]) continue;
       }
-      const stepCost = dx !== 0 && dz !== 0 ? 1.4142 * STEP : STEP;
+      const nzWorld = hole.bounds.minZ + (ny + 0.5) * STEP;
+      // Leve viés lateral por personalidade faz bots escolherem caminhos diferentes em bifurcações/arenas!
+      const biasPenalty =
+        lateralBias !== 0 && Math.sign(nzWorld - midZ) === Math.sign(lateralBias)
+          ? 0.06 * Math.abs(lateralBias)
+          : 0;
+      const stepCost = (dx !== 0 && dz !== 0 ? 1.4142 : 1) * STEP + biasPenalty;
       const nd = cd + stepCost;
       if (nd + 1e-4 < dist[nIdx]!) {
         dist[nIdx] = nd;
@@ -127,7 +177,6 @@ function sampleDist(grid: NavGrid, p: Point2): number {
   const j = Math.max(0, Math.min(grid.rows - 1, Math.floor((p.z - grid.minZ) / STEP)));
   const d = grid.dist[j * grid.cols + i]!;
   if (Number.isFinite(d)) return d;
-  // Se caiu numa célula marcada como borda de parede, busca vizinho livre mais próximo.
   let best = Infinity;
   for (let dj = -1; dj <= 1; dj++) {
     for (let di = -1; di <= 1; di++) {
@@ -164,7 +213,6 @@ function findWaypoint(grid: NavGrid, start: Point2, cup: Point2): Point2 {
   let ci = Math.max(0, Math.min(grid.cols - 1, Math.floor((start.x - grid.minX) / STEP)));
   let cj = Math.max(0, Math.min(grid.rows - 1, Math.floor((start.z - grid.minZ) / STEP)));
 
-  // Se a bola encostou numa parede, começa do vizinho livre mais perto do cup.
   if (!Number.isFinite(grid.dist[cj * grid.cols + ci]!)) {
     let bestD = Infinity;
     for (let dj = -2; dj <= 2; dj++) {
@@ -226,11 +274,31 @@ export interface BotShot {
 }
 
 /**
- * Calcula uma tacada inteligente e determinística para um bot.
+ * Calcula uma tacada inteligente com personalidade distinta para cada bot.
  */
-export function chooseBotShot(hole: Hole, ball: Point2, seed: string): BotShot {
+export function chooseBotShot(
+  hole: Hole,
+  ball: Point2,
+  seed: string,
+  otherBalls?: readonly OtherBallInput[],
+  sweeperTime0 = 0,
+): BotShot {
   const rng = new SeededRng(seed);
-  const grid = buildNavGrid(hole);
+  const personality = personalityForBot(seed);
+
+  // Viés de rota diferente por personalidade (faz bots dividirem caminhos em bifurcações/arenas!).
+  const lateralBias =
+    personality === 'trickster'
+      ? 1.2
+      : personality === 'aggressive'
+        ? -1.2
+        : personality === 'lucky'
+          ? rng.pick([-1.4, 1.4])
+          : personality === 'chaos'
+            ? rng.range(-1, 1)
+            : 0;
+
+  const grid = buildNavGrid(hole, lateralBias);
   const waypoint = findWaypoint(grid, ball, hole.cup.pos);
 
   const directAngle = Math.atan2(waypoint.z - ball.z, waypoint.x - ball.x);
@@ -238,41 +306,59 @@ export function chooseBotShot(hole: Hole, ball: Point2, seed: string): BotShot {
   const distToWaypoint = Math.hypot(waypoint.x - ball.x, waypoint.z - ball.z);
   const distToCup = Math.hypot(hole.cup.pos.x - ball.x, hole.cup.pos.z - ball.z);
 
-  // Estima potência ideal para percorrer distToWaypoint na grama (v² / (2*a), a=4).
-  const idealSpeed = Math.sqrt(Math.max(1, 2 * 4 * (distToWaypoint + 1.2)));
-  const basePower = Math.max(0.14, Math.min(0.95, idealSpeed / MAX_SHOT_SPEED));
+  const idealSpeed = Math.sqrt(Math.max(1, 2 * 4 * (distToWaypoint + 1.1)));
+  const basePower = Math.max(0.14, Math.min(0.96, idealSpeed / MAX_SHOT_SPEED));
 
+  // Conjunto rico de candidatos: direto + tabelas anguladas + variação de força!
   const candidates: BotShot[] = [];
-  const angleOffsets = [0, 0.12, -0.12, 0.28, -0.28, 0.55, -0.55];
+  const angleOffsets =
+    personality === 'trickster'
+      ? [0, 0.18, -0.18, 0.42, -0.42, 0.75, -0.75, 1.05, -1.05]
+      : personality === 'sniper'
+        ? [0, 0.08, -0.08, 0.2, -0.2, 0.45, -0.45]
+        : [0, 0.14, -0.14, 0.34, -0.34, 0.65, -0.65, 0.95, -0.95];
+
   const powerScales =
     distToCup < 5
-      ? [0.65, 0.9, 1.15, 1.4]
-      : [0.75, 1.0, 1.28];
+      ? [0.6, 0.85, 1.05, 1.3]
+      : personality === 'aggressive'
+        ? [0.95, 1.2, 1.45]
+        : [0.75, 1.0, 1.28];
 
   for (const da of angleOffsets) {
     for (const ps of powerScales) {
       candidates.push({
         angleRad: directAngle + da,
-        power: Math.max(0.08, Math.min(0.95, basePower * ps)),
+        power: Math.max(0.1, Math.min(0.98, basePower * ps)),
       });
     }
   }
-  // Também testa tiro direto ao cup (útil para tabelar ou atravessar rampa).
-  if (Math.abs(cupAngle - directAngle) > 0.15) {
+
+  // Candidatos diretos ao cup (bom para tabelas e rampas)
+  if (Math.abs(cupAngle - directAngle) > 0.12) {
     candidates.push(
-      { angleRad: cupAngle, power: Math.min(0.9, basePower) },
-      { angleRad: cupAngle, power: 0.72 },
+      { angleRad: cupAngle, power: Math.min(0.95, basePower) },
+      { angleRad: cupAngle, power: 0.82 },
     );
   }
 
-  let bestShot: BotShot = { angleRad: directAngle, power: basePower };
-  let bestScore = Infinity;
+  // Personalidade Chaos (Trombadinha): também testa mirar num adversário próximo para empurrá-lo!
+  if (personality === 'chaos' && otherBalls && otherBalls.length > 0) {
+    for (const ob of otherBalls) {
+      const d = Math.hypot(ob.pos.x - ball.x, ob.pos.z - ball.z);
+      if (d > 0.5 && d < 9) {
+        const a = Math.atan2(ob.pos.z - ball.z, ob.pos.x - ball.x);
+        candidates.push({ angleRad: a, power: Math.min(0.92, 0.45 + d * 0.05) });
+      }
+    }
+  }
+
+  const scored: { shot: BotShot; score: number; holed: boolean }[] = [];
 
   for (const cand of candidates) {
-    const res = simulateShot(hole, ball, cand.angleRad, cand.power);
+    const res = simulateShot(hole, ball, cand.angleRad, cand.power, otherBalls, sweeperTime0);
     let score: number;
     if (res.outcome === 'holed') {
-      // Embocou! Prioridade máxima, preferindo tacadas mais limpas/curtas.
       score = -1000 + res.steps * 0.001;
     } else if (res.outcome === 'water') {
       score = 10_000;
@@ -280,31 +366,84 @@ export function chooseBotShot(hole: Hole, ball: Point2, seed: string): BotShot {
       const bfsDist = sampleDist(grid, res.endPos);
       const euclid = Math.hypot(res.endPos.x - hole.cup.pos.x, res.endPos.z - hole.cup.pos.z);
       score = Number.isFinite(bfsDist) ? bfsDist : 500 + euclid;
-      // Leve penalidade se quase não saiu do lugar.
-      if (Math.hypot(res.endPos.x - ball.x, res.endPos.z - ball.z) < 0.35) {
-        score += 20;
+
+      // Penalidade se quase não andou
+      const moved = Math.hypot(res.endPos.x - ball.x, res.endPos.z - ball.z);
+      if (moved < 0.4) score += 18;
+
+      // Bônus de linha de visão limpa para o buraco na próxima tacada (especialmente Strategist/Sniper)
+      if (hasLineOfSight(grid, res.endPos, hole.cup.pos)) {
+        score -= personality === 'strategist' || personality === 'sniper' ? 1.8 : 0.9;
+      }
+
+      // Penalidade por parar na areia
+      if (surfaceAt(hole, res.endPos.x, res.endPos.z) === 'sand') {
+        score += personality === 'aggressive' ? 0.7 : 1.7;
+      }
+
+      // Modificadores de personalidade:
+      if (personality === 'trickster') {
+        // Adora tabelas anguladas!
+        const angleDiff = Math.abs(Math.atan2(Math.sin(cand.angleRad - directAngle), Math.cos(cand.angleRad - directAngle)));
+        if (angleDiff > 0.25) score -= 0.85;
+      } else if (personality === 'aggressive') {
+        // Prefere tacadas fortes e ousadas
+        score -= cand.power * 0.8;
+      } else if (personality === 'chaos' && res.otherBalls && Object.keys(res.otherBalls).length > 0) {
+        // Adora trombar na bola do adversário!
+        score -= 2.4;
       }
     }
-    if (score < bestScore) {
-      bestScore = score;
-      bestShot = cand;
-    }
+    scored.push({ shot: cand, score, holed: res.outcome === 'holed' });
   }
 
-  // Pequena variação natural quando não é uma embocada garantida muito perto.
-  if (bestScore > -500 && distToCup > 2.5) {
-    const jitterA = rng.range(-0.035, 0.035);
-    const jitterP = rng.range(-0.03, 0.03);
+  scored.sort((a, b) => a.score - b.score);
+  const top = scored[0]!;
+
+  // Se achou uma tacada que emboca, joga ela (com mínima chance de errar só pra Lucky/Chaos de longe).
+  if (top.holed) {
+    if (distToCup > 5 && (personality === 'lucky' || personality === 'chaos') && rng.chance(0.25)) {
+      return {
+        angleRad: top.shot.angleRad + rng.range(-0.04, 0.04),
+        power: Math.max(0.1, Math.min(0.98, top.shot.power + rng.range(-0.04, 0.04))),
+      };
+    }
+    return top.shot;
+  }
+
+  // Escolhe entre as 3 melhores opções parecidas (para bots não repetirem sempre o mesmo ponto exato!).
+  const poolSize =
+    personality === 'sniper' || personality === 'strategist'
+      ? 1
+      : personality === 'lucky'
+        ? Math.min(4, scored.length)
+        : Math.min(3, scored.length);
+  const viable = scored
+    .slice(0, poolSize)
+    .filter((item) => item.score <= top.score + (personality === 'lucky' ? 1.8 : 1.1));
+  const picked = rng.pick(viable.length > 0 ? viable : [top]).shot;
+
+  // Variação humana calibrada por personalidade (Sniper quase cirúrgico, Lucky/Chaos mais solto).
+  if (distToCup > 2.2) {
+    const spreadA =
+      personality === 'sniper'
+        ? 0.015
+        : personality === 'strategist'
+          ? 0.025
+          : personality === 'lucky' || personality === 'chaos'
+            ? 0.075
+            : 0.05;
+    const spreadP =
+      personality === 'sniper' ? 0.02 : personality === 'aggressive' ? 0.065 : 0.045;
     const noisy: BotShot = {
-      angleRad: bestShot.angleRad + jitterA,
-      power: Math.max(0.08, Math.min(0.96, bestShot.power + jitterP)),
+      angleRad: picked.angleRad + rng.range(-spreadA, spreadA),
+      power: Math.max(0.1, Math.min(0.98, picked.power + rng.range(-spreadP, spreadP))),
     };
-    // Só aplica a variação se não jogar a bola na água.
-    const check = simulateShot(hole, ball, noisy.angleRad, noisy.power);
+    const check = simulateShot(hole, ball, noisy.angleRad, noisy.power, otherBalls, sweeperTime0);
     if (check.outcome !== 'water') {
       return noisy;
     }
   }
 
-  return bestShot;
+  return picked;
 }

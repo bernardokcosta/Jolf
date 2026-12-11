@@ -272,10 +272,21 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               if (now - prevAt >= 1800) {
                 lastBotActAt.set(match.roomId, now);
                 const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
+                const otherBalls = snap.players
+                  .filter(
+                    (q) =>
+                      q.userId !== cur.userId &&
+                      !q.left &&
+                      q.holeStrokes > 0 &&
+                      !q.holedHole &&
+                      !q.pickedUpHole,
+                  )
+                  .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
                 const shot = chooseBotShot(
                   hole,
                   cur.ball,
-                  `${snap.holeSeed}:${cur.userId}:${snap.revision}`,
+                  `${snap.holeSeed}:${cur.userId}:${cur.name}:${snap.revision}`,
+                  otherBalls,
                 );
                 match.command(
                   { userId: cur.userId, name: cur.name },

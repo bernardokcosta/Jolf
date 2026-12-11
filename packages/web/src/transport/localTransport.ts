@@ -40,6 +40,8 @@ export function parseCommandBody(body: JulfCommandBody): JulfCommand {
       return { type: 'start', revision };
     case 'finishMatch':
       return { type: 'finishMatch', revision };
+    case 'rematch':
+      return { type: 'rematch', revision };
     case 'addBot':
       return {
         type: 'addBot',

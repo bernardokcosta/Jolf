@@ -28,6 +28,7 @@ const COMMAND_TYPES = new Set([
   'start',
   'shoot',
   'finishMatch',
+  'rematch',
   'addBot',
   'removeBot',
 ]);
@@ -60,6 +61,8 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
       return { type: 'start', revision: parseRevision(body) };
     case 'finishMatch':
       return { type: 'finishMatch', revision: parseRevision(body) };
+    case 'rematch':
+      return { type: 'rematch', revision: parseRevision(body) };
     case 'addBot':
       return {
         type: 'addBot',
@@ -175,8 +178,10 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               host.log.warn('JULF settle sem participantes elegíveis; pulado', { roomId });
               return;
             }
+            const roundId =
+              match.currentMatchSeq === 1 ? roomId : `${roomId}:m${match.currentMatchSeq}`;
             host.progression.settleRound({
-              roundId: roomId,
+              roundId,
               spaceId,
               channelId,
               scoringVersion: 1,
@@ -215,6 +220,10 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       const command = parseCommand(body, host.gameId);
       const name = resolveDisplayName(host, channelId, userId);
       const snapshot = match.command({ userId, name }, command);
+      if (command.type === 'rematch') {
+        settleAttempts.delete(match.roomId);
+        settleGaveUp.delete(match.roomId);
+      }
       maybeDrop(match);
       return snapshot;
     },

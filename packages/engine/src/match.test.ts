@@ -391,5 +391,12 @@ describe('JulfMatch', () => {
     expect(finishes[0]).toHaveLength(2);
     expect(finishes[0]![0]!.holesCompleted).toBe(6);
     expect(finishes[0]![0]!.xp).toBe(100);
+
+    // Host inicia revanche (rematch) com placar zerado e novo baralho de buracos.
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'rematch', revision: snap.revision });
+    expect(snap.phase).toBe('playing');
+    expect(snap.holeIndex).toBe(1);
+    expect(snap.holeSeed).toBe('room-1:m2:hole:1');
+    expect(snap.players.every((p) => p.strokes === 0 && p.closedHoles === 0)).toBe(true);
   });
 });

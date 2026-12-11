@@ -111,6 +111,7 @@ export type JulfCommand =
   | { type: 'start'; revision: number }
   | { type: 'shoot'; revision: number; angleRad: number; power: number }
   | { type: 'finishMatch'; revision: number }
+  | { type: 'rematch'; revision: number }
   | { type: 'addBot'; revision: number; name?: string }
   | { type: 'removeBot'; revision: number; botId: string };
 
@@ -188,6 +189,7 @@ export class JulfMatch {
   private lastShot: JulfShotEvent | null = null;
   private shotSeq = 0;
   private botSeq = 0;
+  private matchSeq = 1;
   private holeStartedAt = 0;
   private turnDeadlineAt: number | null = null;
   private finishNotified = false;
@@ -241,6 +243,10 @@ export class JulfMatch {
     return this.hostId;
   }
 
+  get currentMatchSeq(): number {
+    return this.matchSeq;
+  }
+
   private touch(person: JulfPerson): JulfPlayer {
     const p = this.players.get(person.userId);
     if (!p) throw new JulfError('julf_not_member', 403);
@@ -275,7 +281,12 @@ export class JulfMatch {
       players: [...this.players.values()].map(clonePlayer),
       holeIndex: this.holeIndex,
       totalHoles: HOLES_PER_MATCH,
-      holeSeed: this.holeIndex > 0 ? `${this.roomId}:hole:${this.holeIndex}` : null,
+      holeSeed:
+        this.holeIndex > 0
+          ? this.matchSeq === 1
+            ? `${this.roomId}:hole:${this.holeIndex}`
+            : `${this.roomId}:m${this.matchSeq}:hole:${this.holeIndex}`
+          : null,
       par: this.holeIndex > 0 ? this.par : 0,
       currentPlayerId: this.currentPlayerId,
       lastShot: this.lastShot
@@ -310,6 +321,9 @@ export class JulfMatch {
           this.assertRevision(cmd.revision);
         }
         return this.finishMatch(person);
+      case 'rematch':
+        this.assertRevision(cmd.revision);
+        return this.rematch(person);
       case 'addBot':
         this.assertRevision(cmd.revision);
         return this.addBot(person, cmd.name);
@@ -432,7 +446,10 @@ export class JulfMatch {
   private setupHole(index: number, afterUserId: string | null): void {
     this.holeIndex = index;
     this.holeStartedAt = this.deps.now();
-    const seed = `${this.roomId}:hole:${index}`;
+    const seed =
+      this.matchSeq === 1
+        ? `${this.roomId}:hole:${index}`
+        : `${this.roomId}:m${this.matchSeq}:hole:${index}`;
     const generated = generateHole(seed, index);
     this.holeData = generated.hole;
     this.par = generated.par;
@@ -600,6 +617,36 @@ export class JulfMatch {
     this.turnDeadlineAt = null;
     this.bump(true);
     this.notifyFinishIfNeeded();
+    return this.snapshot();
+  }
+
+  private rematch(person: JulfPerson): JulfSnapshot {
+    this.touch(person);
+    if (this.phase !== 'finished') throw new JulfError('julf_not_finished', 409);
+    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
+    if (this.activeCount < JULF_MIN_PLAYERS) {
+      throw new JulfError('julf_min_players', 400);
+    }
+    // Remove quem saiu da partida anterior e zera placar dos jogadores ativos.
+    for (const [uid, p] of [...this.players.entries()]) {
+      if (p.left) {
+        this.players.delete(uid);
+        continue;
+      }
+      p.strokes = 0;
+      p.holeStrokes = 0;
+      p.holedHole = false;
+      p.pickedUpHole = false;
+      p.holesCompleted = 0;
+      p.closedHoles = 0;
+      p.closedHoleStrokes = 0;
+    }
+    this.matchSeq++;
+    this.finishNotified = false;
+    this.lastShot = null;
+    this.phase = 'playing';
+    this.setupHole(1, null);
+    this.bump(true);
     return this.snapshot();
   }
 

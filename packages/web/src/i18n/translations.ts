@@ -48,6 +48,7 @@ export interface TranslationStrings {
   joinRetry: string;
   rejoin: string;
   playAgain: string;
+  backToMenu: string;
   playersCount: string;
   shotHoled: string;
   shotWater: string;
@@ -114,7 +115,8 @@ const EN: TranslationStrings = {
   camHint: 'Right-drag or Q/E to orbit · Scroll to zoom · Tab overview',
   joinRetry: 'Join / try again',
   rejoin: 'Return to match',
-  playAgain: 'Back to menu',
+  playAgain: 'Play again',
+  backToMenu: 'Back to menu',
   playersCount: '2–6 players',
   shotHoled: 'In the hole!',
   shotWater: 'Water hazard (+1)',
@@ -181,7 +183,8 @@ const PT: TranslationStrings = {
   camHint: 'Botão direito ou Q/E gira câmera · Scroll zoom · Tab visão geral',
   joinRetry: 'Entrar / tentar de novo',
   rejoin: 'Voltar à partida',
-  playAgain: 'Voltar ao menu',
+  playAgain: 'Jogar de novo',
+  backToMenu: 'Voltar ao menu',
   playersCount: '2–6 jogadores',
   shotHoled: 'Embocou!',
   shotWater: 'Caiu na água (+1)',

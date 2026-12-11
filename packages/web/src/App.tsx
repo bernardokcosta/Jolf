@@ -576,7 +576,17 @@ export function App() {
               })}
             </ul>
 
-            <div className="mt-5 flex gap-2">
+            <div className="mt-5 flex flex-wrap gap-2">
+              {isHost && activePlayers.length >= 2 && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  className="flex-1 rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg shadow-accent-primary/25 transition hover:brightness-110 disabled:opacity-50"
+                  onClick={() => void command({ type: 'rematch' })}
+                >
+                  {t.playAgain}
+                </button>
+              )}
               {canViewRanking && (
                 <button
                   type="button"
@@ -589,10 +599,10 @@ export function App() {
               {(context?.mode === 'local' || context?.mode === 'standalone') && (
                 <button
                   type="button"
-                  className="flex-1 rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg transition hover:brightness-110"
+                  className="flex-1 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/25"
                   onClick={() => useJulfStore.getState().transport?.leaveRoom()}
                 >
-                  {t.playAgain}
+                  {t.backToMenu}
                 </button>
               )}
             </div>

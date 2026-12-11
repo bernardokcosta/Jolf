@@ -303,6 +303,12 @@ export function GameCanvas() {
       const next = state.animQueue.shift()!;
       if (next.holeIndex !== course.holeIndex) return;
       const sweeperTime0 = next.sweeperTime0 ?? state.sweeperClock;
+      state.ballCache.set(next.userId, { ...next.from });
+      if (next.otherBalls) {
+        for (const ob of next.otherBalls) {
+          state.ballCache.set(ob.userId, { ...ob.pos });
+        }
+      }
       const result = simulateShot(
         course.hole,
         next.from,
@@ -485,11 +491,27 @@ export function GameCanvas() {
         }
 
         // Sincroniza cache de repouso só para bolas que NÃO estão animando nem na fila.
-        const queuedUsers = new Set(state.animQueue.map((q) => q.userId));
+        const queuedUsers = new Set<string>();
+        for (const q of state.animQueue) {
+          queuedUsers.add(q.userId);
+          if (q.otherBalls) {
+            for (const ob of q.otherBalls) queuedUsers.add(ob.userId);
+          }
+        }
+        const activeAnimUser = state.anim?.userId ?? animUser;
+        const activeOtherUsers = new Set<string>(otherAnimPos.keys());
+        if (state.anim) {
+          for (const uid of Object.keys(state.anim.otherTrajectories)) activeOtherUsers.add(uid);
+        }
+
         if (desiredKey && course.key === desiredKey) {
           for (const p of snap.players) {
-            if (p.holedHole) state.holedUsers.add(p.userId);
-            if (p.userId !== animUser && !otherAnimPos.has(p.userId) && !queuedUsers.has(p.userId)) {
+            const busy =
+              p.userId === activeAnimUser ||
+              activeOtherUsers.has(p.userId) ||
+              queuedUsers.has(p.userId);
+            if (!busy) {
+              if (p.holedHole) state.holedUsers.add(p.userId);
               state.ballCache.set(p.userId, { ...p.ball });
             }
           }
@@ -498,15 +520,15 @@ export function GameCanvas() {
         for (const mesh of state.balls.values()) mesh.visible = false;
         for (const sh of state.ballShadows.values()) sh.visible = false;
 
-        const offsetByUser = coincidentOffsets(snap, state.ballCache, animUser, state.holedUsers);
+        const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
 
         snap.players.forEach((player, seat) => {
           const { ball, shadow } = ensureBall(state, player.userId, seat);
           const pushedPos = otherAnimPos.get(player.userId) ?? null;
-          const isAnimating = (animUser === player.userId && animPos !== null) || pushedPos !== null;
-          // Esconde bola já embocada neste buraco (mesmo enquanto o snapshot já avançou pro próximo buraco!).
-          const alreadyHoled =
-            state.holedUsers.has(player.userId) || (player.holedHole && course.key === desiredKey);
+          const isAnimating =
+            (animUser === player.userId && animPos !== null) || pushedPos !== null;
+          // Esconde bola já embocada neste buraco (apenas quando não está animando!).
+          const alreadyHoled = state.holedUsers.has(player.userId);
           if (alreadyHoled && !isAnimating) {
             ball.visible = false;
             shadow.visible = false;
@@ -616,13 +638,10 @@ export function GameCanvas() {
           const anchor = focusBallPos ?? hole.tee;
           let tx = anchor.x;
           let tz = anchor.z;
-          // Quando está mirando, dá um zoom suave e desloca levemente o foco na direção da mira!
+          // Quando está mirando, dá um zoom suave mantendo a bola estável no centro (sem puxar a câmera!).
           if (state.dragging && aimState.current) {
-            const lead = 1.6 * aimState.current.power;
-            tx += Math.cos(aimState.current.angleRad) * lead;
-            tz += Math.sin(aimState.current.angleRad) * lead;
-            desiredDist = 11.2 * state.camZoom;
-            desiredEl = 0.66;
+            desiredDist = 11.8 * state.camZoom;
+            desiredEl = 0.68;
           } else if (state.anim) {
             desiredDist = 13.8 * state.camZoom;
             desiredEl = 0.68;
@@ -746,23 +765,29 @@ export function GameCanvas() {
       if (!state.dragging) return;
       const aim = canAim();
       if (!aim) return;
-      if (state.course) {
-        groundPlane.constant = -heightAt(state.course.hole, aim.ball.x, aim.ball.z);
-      }
-      const gp = groundPoint(e);
-      if (!gp) return;
-      const anchor = state.dragStartGround ?? aim.ball;
-      const dx = anchor.x - gp.x;
-      const dz = anchor.z - gp.z;
-      const worldLen = Math.hypot(dx, dz);
+      const startSc = state.dragStartScreen ?? { x: e.clientX, y: e.clientY };
+      const dxScreen = e.clientX - startSc.x;
+      const dyScreen = e.clientY - startSc.y;
+      const pxLen = Math.hypot(dxScreen, dyScreen);
 
-      // Força medida em pixels de arrasto na tela (chega a 100% facilmente sem o cursor sair da janela!).
+      // Deadzone limpa de 8px: evita disparos/tremidas quando o mouse está colado no ponto inicial.
+      if (pxLen < 8) {
+        aimState.current = { angleRad: state.aimAngle ?? 0, power: 0 };
+        state.aimDirty = true;
+        useJulfStore.getState().setAimPower(0);
+        return;
+      }
+
+      // Ângulo e força calculados diretamente em espaço de tela + camYaw:
+      // 100% imune ao movimento/zoom da câmera, super suave mesmo em putts curtíssimos!
       const rect = renderer.domElement.getBoundingClientRect();
       const maxPullPx = Math.max(120, Math.min(200, Math.min(rect.width, rect.height) * 0.27));
-      const startSc = state.dragStartScreen ?? { x: e.clientX, y: e.clientY };
-      const pxLen = Math.hypot(e.clientX - startSc.x, e.clientY - startSc.y);
-      const power = pxLen < 4 ? 0 : Math.max(0, Math.min(1, pxLen / maxPullPx));
-      const angleRad = worldLen > 1e-4 ? Math.atan2(dz, dx) : (state.aimAngle ?? 0);
+      const power = Math.max(0.03, Math.min(1, (pxLen - 8) / (maxPullPx - 8)));
+      const cosY = Math.cos(state.camYaw);
+      const sinY = Math.sin(state.camYaw);
+      const worldDx = -dxScreen * cosY - dyScreen * sinY;
+      const worldDz = dxScreen * sinY - dyScreen * cosY;
+      const angleRad = Math.atan2(worldDz, worldDx);
 
       aimState.current = { angleRad, power };
       state.aimAngle = angleRad;

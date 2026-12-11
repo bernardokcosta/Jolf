@@ -15,7 +15,7 @@
   },
   "bundle": {
     "url": "https://github.com/bernardokcosta/Jolf/releases/download/v0.1.0/julf-plugin-0.1.0.tar.gz",
-    "sha256": "575dcf66fa663433ae49caf9e0b00bf468420fc19e50db57004238c9330d589f",
+    "sha256": "624c4338f23b9ca7e0f1106316de2639f165cb3ed62180db1b3905716d32453f",
     "sizeBytes": 10214179
   },
   "entry": {

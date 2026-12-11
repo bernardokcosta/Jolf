@@ -125,6 +125,10 @@ chunks.push(Buffer.alloc(1024, 0));
 
 const tarBuffer = Buffer.concat(chunks);
 const gzBuffer = gzipSync(tarBuffer, { level: 9 });
+// Byte 9 do header gzip = OS de origem (0x00=FAT/Windows, 0x03=Unix).
+// Fixar em 0x03 p/ o SHA-256 do tar ser idêntico no Windows e no Linux —
+// senão o manifest.json commitado diverge do asset do release (CI Linux).
+gzBuffer[9] = 0x03;
 
 fs.mkdirSync(outDir, { recursive: true });
 const bundleFileName = `julf-plugin-${version}.tar.gz`;

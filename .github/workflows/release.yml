@@ -36,8 +36,32 @@ jobs:
       - name: Build server plugin and web client
         run: pnpm build
 
+      - name: Verify tag matches package version
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$PKG" != "$TAG" ]; then
+            echo "::error::Tag $TAG != package.json version $PKG"
+            exit 1
+          fi
+
+      - name: Snapshot committed manifest (for SHA check after pack)
+        run: cp manifest.json /tmp/committed-manifest.json
+
       - name: Pack Veyvox plugin tarball
         run: node scripts/pack-plugin.mjs
+
+      - name: Verify tar SHA/size match committed manifest.json
+        run: |
+          EXPECTED_SHA=$(node -p "JSON.parse(require('fs').readFileSync('/tmp/committed-manifest.json','utf8')).bundle.sha256")
+          EXPECTED_SIZE=$(node -p "JSON.parse(require('fs').readFileSync('/tmp/committed-manifest.json','utf8')).bundle.sizeBytes")
+          ACTUAL_SHA=$(sha256sum dist/julf-plugin-*.tar.gz | awk '{print $1}')
+          ACTUAL_SIZE=$(stat -c%s dist/julf-plugin-*.tar.gz)
+          if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] || [ "$EXPECTED_SIZE" != "$ACTUAL_SIZE" ]; then
+            echo "::error::Tar mismatch vs committed manifest: expected sha=$EXPECTED_SHA size=$EXPECTED_SIZE, got sha=$ACTUAL_SHA size=$ACTUAL_SIZE"
+            exit 1
+          fi
+          echo "Tar matches committed manifest.json"
 
       - name: Upload plugin bundle to GitHub Release
         uses: softprops/action-gh-release@v2

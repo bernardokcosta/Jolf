@@ -35,7 +35,7 @@ assets/                 — source art; the served copy lives in packages/web/pu
 - **Asset URLs in `packages/web` must stay relative (`./assets/...`).** The same bundle is served by Veyvox under its plugin asset route and on GitHub Pages under `/Jolf/`. (The Pages build rewrites only the entry script/css to the `/Jolf/` base.)
 - **`build:pages` overwrites `packages/web/dist`.** Before `pnpm pack:plugin`, regenerate the normal plugin build with `pnpm build`; the pack script refuses a Pages-flavored dist (absolute `/Jolf/` entry assets). CI therefore packs **before** running `build:pages`.
 - **Opaque iframe sandbox in Veyvox.** Never access host storage directly; route state/commands through `transport` (`postMessage`).
-- **Keep `manifest.json` SHA-256 synced with the GitHub Release asset.** After `release.yml` uploads `julf-plugin-<version>.tar.gz` on Linux, verify the release asset's `sha256` and `size` match `manifest.json` on `main` (gzip output on Linux vs. Windows can differ by OS header byte).
+- **Keep `manifest.json` SHA-256 synced with the GitHub Release asset.** The pack script pins the gzip OS header byte to `0x03` so the tarball SHA is identical on Windows and Linux; `release.yml` additionally fails if the tag ≠ `package.json` version or if the generated tar's SHA/size diverge from the committed `manifest.json`.
 
 ## Rules
 

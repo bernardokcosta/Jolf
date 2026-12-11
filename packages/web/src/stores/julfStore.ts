@@ -13,6 +13,7 @@ import {
   type JulfTransport,
 } from '../transport/types';
 import { VeyvoxBridgeTransport } from '../transport/veyvoxBridge';
+import { useJulfPreferences } from './julfPreferences';
 
 export type CameraMode = 'follow' | 'overview';
 
@@ -86,6 +87,9 @@ export const useJulfStore = create<JulfState>((set, get) => {
 
     try {
       const ctx = await transport.ready();
+      if (transport.storage) {
+        void useJulfPreferences.getState().hydrateFromStorage(transport.storage);
+      }
       set({
         context: ctx,
         loading: false,

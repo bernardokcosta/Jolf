@@ -4,6 +4,7 @@ import {
   type JulfCommandBody,
   type JulfHostContextState,
   type JulfRankingPage,
+  type JulfStorageBridge,
   type JulfTransport,
 } from './types';
 
@@ -48,11 +49,22 @@ type HostMessage =
       data?: unknown;
       error?: string;
       code?: string;
+    }
+  | {
+      type: 'host:storage_response';
+      requestId: string;
+      key: string;
+      value: string | null;
     };
 
 interface PendingApi {
   resolve: (data: unknown) => void;
   reject: (err: TransportError) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PendingStorage {
+  resolve: (value: string | null) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -66,6 +78,7 @@ export class VeyvoxBridgeTransport implements JulfTransport {
   private rejectReady!: (err: Error) => void;
   private nextRequestId = 1;
   private readonly pendingApi = new Map<string, PendingApi>();
+  private readonly pendingStorage = new Map<string, PendingStorage>();
   private readonly invalidationListeners = new Set<() => void>();
   private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
   private readonly hostWindow: Window;
@@ -157,6 +170,14 @@ export class VeyvoxBridgeTransport implements JulfTransport {
         }
         break;
       }
+      case 'host:storage_response': {
+        const pending = this.pendingStorage.get(msg.requestId);
+        if (!pending) return;
+        this.pendingStorage.delete(msg.requestId);
+        clearTimeout(pending.timer);
+        pending.resolve(msg.value);
+        break;
+      }
     }
   };
 
@@ -193,6 +214,25 @@ export class VeyvoxBridgeTransport implements JulfTransport {
       });
     });
   }
+
+  readonly storage: JulfStorageBridge = {
+    get: (key: string): Promise<string | null> => {
+      if (this.disposed) return Promise.resolve(null);
+      const requestId = `stg_${this.nextRequestId++}`;
+      return new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => {
+          this.pendingStorage.delete(requestId);
+          resolve(null);
+        }, 5_000);
+        this.pendingStorage.set(requestId, { resolve, timer });
+        this.post({ type: 'game:storage_get', requestId, key });
+      });
+    },
+    set: (key: string, value: string | null): Promise<void> => {
+      this.post({ type: 'game:storage_set', key, value });
+      return Promise.resolve();
+    },
+  };
 
   ready(): Promise<JulfHostContextState> {
     return this.readyPromise;
@@ -248,6 +288,11 @@ export class VeyvoxBridgeTransport implements JulfTransport {
       pending.reject(new TransportError('Transport disposed', 0));
     }
     this.pendingApi.clear();
+    for (const [, pending] of this.pendingStorage) {
+      clearTimeout(pending.timer);
+      pending.resolve(null);
+    }
+    this.pendingStorage.clear();
     this.invalidationListeners.clear();
     this.contextListeners.clear();
     this.rejectReady(new Error('Transport disposed'));

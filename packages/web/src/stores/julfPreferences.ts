@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
+import type { JulfStorageBridge } from '../transport/types';
 
 export type LanguagePreference = 'auto' | SupportedLanguage;
 
 const STORAGE_KEY = 'julf-prefs:v1';
+let activeBridge: JulfStorageBridge | null = null;
 
 interface PersistedPrefs {
   language: LanguagePreference;
@@ -13,7 +15,7 @@ interface PersistedPrefs {
   sfxVolume: number;
 }
 
-function loadPrefs(): PersistedPrefs {
+function parsePrefs(raw: string | null): PersistedPrefs {
   const defaults: PersistedPrefs = {
     language: 'auto',
     musicEnabled: true,
@@ -21,9 +23,8 @@ function loadPrefs(): PersistedPrefs {
     sfxEnabled: true,
     sfxVolume: 0.8,
   };
+  if (!raw) return defaults;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<PersistedPrefs>;
     const lang =
       parsed.language === 'auto' || isSupportedLanguage(parsed.language)
@@ -47,15 +48,28 @@ function loadPrefs(): PersistedPrefs {
   }
 }
 
-function savePrefs(p: PersistedPrefs): void {
+function loadPrefs(): PersistedPrefs {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+    return parsePrefs(localStorage.getItem(STORAGE_KEY));
   } catch {
-    /* ignore blocked storage */
+    return parsePrefs(null);
+  }
+}
+
+function savePrefs(p: PersistedPrefs): void {
+  const serialized = JSON.stringify(p);
+  if (activeBridge) {
+    void activeBridge.set(STORAGE_KEY, serialized).catch(() => {});
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, serialized);
+  } catch {
+    /* ignore blocked storage in opaque Veyvox iframe */
   }
 }
 
 interface JulfPreferencesState extends PersistedPrefs {
+  hydrateFromStorage: (bridge: JulfStorageBridge) => Promise<void>;
   setLanguage: (lang: LanguagePreference) => void;
   setMusicEnabled: (enabled: boolean) => void;
   setMusicVolume: (vol: number) => void;
@@ -78,6 +92,17 @@ export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
   };
   return {
     ...initial,
+    hydrateFromStorage: async (bridge) => {
+      activeBridge = bridge;
+      try {
+        const raw = await bridge.get(STORAGE_KEY);
+        if (raw) {
+          set(parsePrefs(raw));
+        }
+      } catch {
+        /* ignore */
+      }
+    },
     setLanguage: (language) => {
       set({ language });
       persist();

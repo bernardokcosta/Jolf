@@ -139,7 +139,6 @@ export function App() {
   const canAddBot =
     isHost &&
     snapshot?.phase === 'lobby' &&
-    (context?.capabilities.bots ?? false) &&
     activePlayers.length < JULF_MAX_PLAYERS;
   const canViewRanking = !!context?.capabilities.ranking && !!useJulfStore.getState().transport?.readRanking;
 
@@ -508,7 +507,7 @@ export function App() {
                 className="mt-4 min-h-[46px] w-full rounded-xl bg-accent-primary px-4 py-3 text-sm font-black text-black shadow-lg shadow-accent-primary/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
                 onClick={() => void command({ type: 'start' })}
               >
-                {activePlayers.length < 2 ? t.needPlayers : t.startMatch}
+                {t.startMatch}
               </button>
             ) : (
               <p className="mt-4 text-center text-sm text-txt-secondary">

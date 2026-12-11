@@ -141,6 +141,66 @@ function collideSegment(
   return true;
 }
 
+function isInsideSweeperReach(hole: Hole, pos: Point2): boolean {
+  for (const sw of hole.sweepers) {
+    if (sw.length <= 0 || Math.abs(sw.angularSpeed) < 1e-4) continue;
+    const dist = Math.hypot(pos.x - sw.center.x, pos.z - sw.center.z);
+    if (dist < sw.length + BALL_RADIUS + 0.18) return true;
+  }
+  return false;
+}
+
+/** Colide a bola com o braço giratório considerando a velocidade tangencial do braço (whack real!). */
+function collideSweeper(
+  pos: Point2,
+  vel: Vec2,
+  sweeper: Sweeper,
+  time: number,
+  restitution: number,
+): boolean {
+  const seg = sweeperSegment(sweeper, time);
+  const closest = closestPointOnSegment(pos, seg.a, seg.b);
+  let nx = pos.x - closest.x;
+  let nz = pos.z - closest.z;
+  const dist = Math.hypot(nx, nz);
+  const armHalfWidth = 0.14;
+  const minDist = BALL_RADIUS + armHalfWidth;
+  if (dist >= minDist) return false;
+
+  const rx = closest.x - sweeper.center.x;
+  const rz = closest.z - sweeper.center.z;
+  // Velocidade tangencial do braço no ponto de contato: ω × r no plano XZ.
+  const armVx = -sweeper.angularSpeed * rz;
+  const armVz = sweeper.angularSpeed * rx;
+
+  if (dist > 1e-9) {
+    nx /= dist;
+    nz /= dist;
+  } else {
+    const abx = seg.b.x - seg.a.x;
+    const abz = seg.b.z - seg.a.z;
+    const len = Math.hypot(abx, abz) || 1;
+    nx = -abz / len;
+    nz = abx / len;
+    if (armVx * nx + armVz * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+  }
+
+  pos.x = closest.x + nx * minDist;
+  pos.z = closest.z + nz * minDist;
+
+  const rvx = vel.x - armVx;
+  const rvz = vel.z - armVz;
+  const rvn = rvx * nx + rvz * nz;
+  if (rvn < 0) {
+    vel.x -= (1 + restitution) * rvn * nx;
+    vel.z -= (1 + restitution) * rvn * nz;
+  }
+  return true;
+}
+
 function sweeperSegment(sweeper: Sweeper, time: number): { a: Point2; b: Point2 } {
   const angle = sweeper.angle0 + sweeper.angularSpeed * time;
   return {
@@ -267,8 +327,7 @@ export function simulateShot(
 
       for (const sweeper of hole.sweepers) {
         if (sweeper.length <= 0) continue;
-        const seg = sweeperSegment(sweeper, subTime);
-        if (collideSegment(pos, vel, seg.a, seg.b, SWEEPER_RESTITUTION)) {
+        if (collideSweeper(pos, vel, sweeper, subTime, SWEEPER_RESTITUTION)) {
           lastContactStep = step;
         }
       }
@@ -335,9 +394,13 @@ export function simulateShot(
     }
 
     // Repouso: velocidade zerada pela fricção E a aceleração aplicada
-    // (slope/ventilador) não vence a fricção. Sem o segundo termo, a bola
-    // pararia no ápice de uma rampa em vez de descer de volta.
-    if (speedAfter === 0 && Math.hypot(ax, az) <= decel + 1e-9) {
+    // (slope/ventilador) não vence a fricção E não está parada no caminho de um
+    // varredor girando (senão o braço atravessaria a bola parada depois!).
+    if (
+      speedAfter === 0 &&
+      Math.hypot(ax, az) <= decel + 1e-9 &&
+      !isInsideSweeperReach(hole, pos)
+    ) {
       return finish('rest', pos, step);
     }
 
@@ -574,8 +637,7 @@ function simulateMultiBallShot(
 
         for (const sweeper of hole.sweepers) {
           if (sweeper.length <= 0) continue;
-          const seg = sweeperSegment(sweeper, subTime);
-          if (collideSegment(b.pos, b.vel, seg.a, seg.b, SWEEPER_RESTITUTION)) {
+          if (collideSweeper(b.pos, b.vel, sweeper, subTime, SWEEPER_RESTITUTION)) {
             b.lastContactStep = step;
           }
         }
@@ -655,7 +717,12 @@ function simulateMultiBallShot(
         b.done = true;
         b.outcome = 'holed';
         b.endPos = { ...hole.cup.pos };
-      } else if ((speedAfter === 0 && Math.hypot(ax, az) <= decel + 1e-9) || settled) {
+      } else if (
+        (speedAfter === 0 &&
+          Math.hypot(ax, az) <= decel + 1e-9 &&
+          !isInsideSweeperReach(hole, b.pos)) ||
+        settled
+      ) {
         b.done = true;
         b.outcome = 'rest';
         b.endPos = { ...b.pos };

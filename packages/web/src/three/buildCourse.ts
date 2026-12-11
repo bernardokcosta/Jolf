@@ -825,24 +825,24 @@ export function buildCourse(hole: Hole): CourseScene {
     const pivot = new THREE.Group();
     pivot.position.set(sweeper.center.x, y, sweeper.center.z);
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.22, 0.9, 14),
+      new THREE.CylinderGeometry(0.18, 0.24, 0.62, 14),
       stdMat({ color: 0xffb03a, roughness: 0.4 }),
     );
-    post.position.y = 0.45;
+    post.position.y = 0.31;
     post.castShadow = true;
     pivot.add(post);
     const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(sweeper.length, 0.36, 0.28),
+      new THREE.BoxGeometry(sweeper.length, 0.34, 0.28),
       stdMat({ color: 0xff6b3d, roughness: 0.45 }),
     );
-    arm.position.set(sweeper.length / 2, 0.54, 0);
+    arm.position.set(sweeper.length / 2, 0.27, 0);
     arm.castShadow = true;
     pivot.add(arm);
     const tip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 16, 12),
+      new THREE.SphereGeometry(0.2, 16, 12),
       stdMat({ color: 0xfff1d6, roughness: 0.3 }),
     );
-    tip.position.set(sweeper.length, 0.54, 0);
+    tip.position.set(sweeper.length, 0.27, 0);
     pivot.add(tip);
     group.add(pivot);
     sweepers.push({ group: pivot, sweeper });

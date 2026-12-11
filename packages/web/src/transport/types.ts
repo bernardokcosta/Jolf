@@ -56,8 +56,14 @@ export interface JulfRankingPage {
   me?: JulfRankingEntry | null;
 }
 
+export interface JulfStorageBridge {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string | null): Promise<void>;
+}
+
 export interface JulfTransport {
   readonly mode: 'veyvox' | 'local' | 'standalone';
+  readonly storage?: JulfStorageBridge;
   ready(): Promise<JulfHostContextState>;
   getContext(): JulfHostContextState | null;
   readState(): Promise<JulfSnapshot>;

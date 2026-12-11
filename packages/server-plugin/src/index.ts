@@ -1,4 +1,6 @@
 import {
+  chooseBotShot,
+  generateHole,
   JulfError,
   JulfMatch,
   JULF_MAX_PLAYERS,
@@ -20,7 +22,15 @@ export type * from './hostTypes.js';
  * gameId+revision, settleRound com retry no tick.
  */
 
-const COMMAND_TYPES = new Set(['join', 'leave', 'start', 'shoot', 'finishMatch']);
+const COMMAND_TYPES = new Set([
+  'join',
+  'leave',
+  'start',
+  'shoot',
+  'finishMatch',
+  'addBot',
+  'removeBot',
+]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,6 +60,19 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
       return { type: 'start', revision: parseRevision(body) };
     case 'finishMatch':
       return { type: 'finishMatch', revision: parseRevision(body) };
+    case 'addBot':
+      return {
+        type: 'addBot',
+        revision: parseRevision(body),
+        ...(typeof body.name === 'string' ? { name: body.name } : {}),
+      };
+    case 'removeBot': {
+      const botId = body.botId;
+      if (typeof botId !== 'string' || !botId.trim()) {
+        throw new JulfError('invalid_body', 400);
+      }
+      return { type: 'removeBot', revision: parseRevision(body), botId };
+    }
     case 'shoot': {
       const angleRad = body.angleRad;
       const power = body.power;
@@ -84,6 +107,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
   const matches = new Map<string, JulfMatch>();
   const settleAttempts = new Map<string, number>();
   const settleGaveUp = new Set<string>();
+  const lastBotActAt = new Map<string, number>();
 
   function assertRoomChannel(roomId: string, channelId: string): JulfMatch {
     const match = matches.get(roomId);
@@ -97,10 +121,13 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     matches.delete(match.roomId);
     settleAttempts.delete(match.roomId);
     settleGaveUp.delete(match.roomId);
+    lastBotActAt.delete(match.roomId);
   }
 
   function maybeDrop(match: JulfMatch): void {
-    if (match.activeCount !== 0) return;
+    const snap = match.snapshot();
+    const activeHumans = snap.players.filter((p) => !p.left && !p.isBot).length;
+    if (match.activeCount !== 0 && activeHumans > 0) return;
     // Liquidação pendente retém a sala: sem isto, o XP se perde se todos
     // saírem antes do próximo tick retentar o settleRound. Depois da
     // desistência (teto de tentativas), sala vazia pode ser descartada.
@@ -137,7 +164,13 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
             // então filtrar por perfil não detecta inelegibilidade).
             // Limitação: um `completed` que saiu do espaço/banido ainda pode
             // derrubar o round — o host exige membro não-deletado/não-bot.
-            const eligible = standings.filter((s) => s.outcome === 'completed');
+            const finalSnap = match.snapshot();
+            const botIds = new Set(
+              finalSnap.players.filter((p) => p.isBot).map((p) => p.userId),
+            );
+            const eligible = standings.filter(
+              (s) => s.outcome === 'completed' && !botIds.has(s.userId),
+            );
             if (eligible.length === 0) {
               host.log.warn('JULF settle sem participantes elegíveis; pulado', { roomId });
               return;
@@ -217,9 +250,38 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     },
 
     tick() {
+      const now = Date.now();
       for (const match of [...matches.values()]) {
         try {
           match.tick();
+          // Se for a vez de um bot no Veyvox, joga após breve intervalo (para a animação anterior rodar).
+          if (match.currentPhase === 'playing') {
+            const snap = match.snapshot();
+            const cur = snap.players.find((p) => p.userId === snap.currentPlayerId);
+            if (cur?.isBot && snap.holeSeed) {
+              const prevAt = lastBotActAt.get(match.roomId) ?? 0;
+              if (now - prevAt >= 1800) {
+                lastBotActAt.set(match.roomId, now);
+                const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
+                const shot = chooseBotShot(
+                  hole,
+                  cur.ball,
+                  `${snap.holeSeed}:${cur.userId}:${snap.revision}`,
+                );
+                match.command(
+                  { userId: cur.userId, name: cur.name },
+                  {
+                    type: 'shoot',
+                    revision: snap.revision,
+                    angleRad: shot.angleRad,
+                    power: shot.power,
+                  },
+                );
+              }
+            } else {
+              lastBotActAt.set(match.roomId, now);
+            }
+          }
           if (match.currentPhase === 'finished' && !match.finishNotificationDone) {
             if ((settleAttempts.get(match.roomId) ?? 0) >= MAX_SETTLE_ATTEMPTS) {
               // Para de retentar, mas NÃO descarta a sala com jogadores

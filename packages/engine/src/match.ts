@@ -106,6 +106,10 @@ export interface JulfSnapshot {
   currentPlayerId: string | null;
   lastShot: JulfShotEvent | null;
   turnDeadlineAt: number | null;
+  /** Timestamp (ms, relógio do servidor) em que o buraco atual começou (para sincronizar portões/varredores). */
+  holeStartedAt?: number;
+  /** Timestamp atual do servidor (ms) no instante do snapshot (para compensar clock skew). */
+  serverNow?: number;
 }
 
 export type JulfCommand =
@@ -310,6 +314,8 @@ export class JulfMatch {
           }
         : null,
       turnDeadlineAt: this.turnDeadlineAt,
+      holeStartedAt: this.holeStartedAt,
+      serverNow: this.deps.now(),
     };
   }
 

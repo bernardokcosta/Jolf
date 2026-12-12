@@ -76,6 +76,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     ballCache: Map<string, Point2>;
     holedUsers: Set<string>;
     sweeperClock: number;
+    serverClockOffsetMs: number;
+    serverClockSynced: boolean;
+    lastSyncedRevision: number;
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
     ballHats: Map<string, THREE.Group>;
@@ -204,6 +207,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       ballCache: new Map(),
       holedUsers: new Set(),
       sweeperClock: 0,
+      serverClockOffsetMs: 0,
+      serverClockSynced: false,
+      lastSyncedRevision: -1,
       balls: new Map(),
       ballShadows: new Map(),
       ballHats: new Map(),
@@ -308,7 +314,18 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       // Atualiza cache inicial das bolas no tee do buraco novo.
       state.ballCache.clear();
       state.holedUsers.clear();
-      state.sweeperClock = 0;
+      if (snapNow.serverNow !== undefined && snapNow.revision !== state.lastSyncedRevision) {
+        const rawOffset = snapNow.serverNow - Date.now();
+        state.serverClockOffsetMs = state.serverClockSynced
+          ? state.serverClockOffsetMs * 0.7 + rawOffset * 0.3
+          : rawOffset;
+        state.serverClockSynced = true;
+        state.lastSyncedRevision = snapNow.revision;
+      }
+      state.sweeperClock =
+        snapNow.holeStartedAt && snapNow.holeStartedAt > 0
+          ? Math.max(0, (Date.now() + state.serverClockOffsetMs - snapNow.holeStartedAt) / 1000)
+          : 0;
       for (const p of snapNow.players) {
         state.ballCache.set(p.userId, { ...hole.tee });
       }
@@ -364,6 +381,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
       const store = useJulfStore.getState();
       const snap = store.snapshot;
+      if (snap && snap.serverNow !== undefined && snap.revision !== state.lastSyncedRevision) {
+        const rawOffset = snap.serverNow - Date.now();
+        state.serverClockOffsetMs = state.serverClockSynced
+          ? state.serverClockOffsetMs * 0.7 + rawOffset * 0.3
+          : rawOffset;
+        state.serverClockSynced = true;
+        state.lastSyncedRevision = snap.revision;
+      }
       const desiredKey = snap?.holeSeed ? `${snap.holeSeed}:${snap.holeIndex}` : null;
 
       // 1. Detecta nova tacada IMEDIATAMENTE no loop (zero frame de teleporte!).
@@ -436,10 +461,21 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const cz = (ws.rect.minZ + ws.rect.maxZ) / 2;
           ws.mesh.position.set(cx + ws.dir.x * (u - len / 2), 0.45, cz + ws.dir.z * (u - len / 2));
         }
-        // Relógio contínuo dos varredores: nunca dá salto/reset entre tacadas!
+        // Relógio contínuo sincronizado com o servidor: o que você vê ao mirar é a posição EXATA da barreira/varredor no servidor!
         if (state.anim) {
           state.sweeperClock =
             state.anim.sweeperTime0 + Math.max(0, (nowMs - state.anim.startedAt) / 1000);
+        } else if (snap?.holeStartedAt && snap.holeStartedAt > 0) {
+          const targetClock = Math.max(
+            0,
+            (Date.now() + state.serverClockOffsetMs - snap.holeStartedAt) / 1000,
+          );
+          const diff = targetClock - state.sweeperClock;
+          if (Math.abs(diff) > 0.35) {
+            state.sweeperClock = targetClock;
+          } else {
+            state.sweeperClock += dt + diff * Math.min(1, dt * 10);
+          }
         } else {
           state.sweeperClock += dt;
         }

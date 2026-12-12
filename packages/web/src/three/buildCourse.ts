@@ -371,6 +371,32 @@ function buildHazardStripeTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function buildBarrierStripeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.fillStyle = '#ef4444';
+  for (let x = -64; x < 192; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 16, 0);
+    ctx.lineTo(x - 16, 64);
+    ctx.lineTo(x - 32, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const SURFACE_TEXTURE: Record<string, string> = {
   sand: 'textures/sand_tile.webp',
   ice: 'textures/ice_tile.webp',
@@ -972,33 +998,65 @@ export function buildCourse(hole: Hole): CourseScene {
     }
   }
 
-  // Varredores: grupo girando em torno do centro.
-  for (const sweeper of hole.sweepers) {
-    const y = heightAt(hole, sweeper.center.x, sweeper.center.z);
-    const pivot = new THREE.Group();
-    pivot.position.set(sweeper.center.x, y, sweeper.center.z);
-    const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.24, 0.62, 14),
-      stdMat({ color: 0xffb03a, roughness: 0.4 }),
-    );
-    post.position.y = 0.31;
-    post.castShadow = true;
-    pivot.add(post);
-    const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(sweeper.length, 0.34, 0.28),
-      stdMat({ color: 0xff6b3d, roughness: 0.45 }),
-    );
-    arm.position.set(sweeper.length / 2, 0.27, 0);
-    arm.castShadow = true;
-    pivot.add(arm);
-    const tip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 16, 12),
-      stdMat({ color: 0xfff1d6, roughness: 0.3 }),
-    );
-    tip.position.set(sweeper.length, 0.27, 0);
-    pivot.add(tip);
-    group.add(pivot);
-    sweepers.push({ group: pivot, sweeper });
+  // Varredores (cancelas giratórias): base metálica + braço listrado vermelho/branco + ponta metálica quadrada.
+  if (hole.sweepers.length > 0) {
+    const barrierTex = buildBarrierStripeTexture();
+    const hubMat = stdMat({ color: 0x334155, roughness: 0.35, metalness: 0.6 });
+    const collarMat = stdMat({ color: 0x94a3b8, roughness: 0.25, metalness: 0.7 });
+    const beaconMat = stdMat({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.75,
+      roughness: 0.2,
+    });
+    const armMat = stdMat({
+      map: barrierTex ?? undefined,
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.15,
+    });
+    const trimMat = stdMat({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+
+    for (const sweeper of hole.sweepers) {
+      const y = heightAt(hole, sweeper.center.x, sweeper.center.z);
+      const pivot = new THREE.Group();
+      pivot.position.set(sweeper.center.x, y, sweeper.center.z);
+
+      // Base metálica octogonal + colar de aço + luz indicadora no topo
+      const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.12, 8), collarMat);
+      basePlate.position.y = 0.06;
+      basePlate.castShadow = true;
+      pivot.add(basePlate);
+
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.58, 8), hubMat);
+      post.position.y = 0.35;
+      post.castShadow = true;
+      pivot.add(post);
+
+      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.08, 12), beaconMat);
+      beacon.position.y = 0.67;
+      pivot.add(beacon);
+
+      // Braço listrado estilo cancela de mini-golfe com friso metálico superior
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length, 0.32, 0.26), armMat);
+      arm.position.set(sweeper.length / 2, 0.27, 0);
+      arm.castShadow = true;
+      arm.receiveShadow = true;
+      pivot.add(arm);
+
+      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length + 0.04, 0.06, 0.29), trimMat);
+      topTrim.position.set(sweeper.length / 2, 0.45, 0);
+      pivot.add(topTrim);
+
+      // Ponta reta metálica (sem esfera!) com refletor âmbar
+      const tipCap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.3), trimMat);
+      tipCap.position.set(sweeper.length, 0.28, 0);
+      tipCap.castShadow = true;
+      pivot.add(tipCap);
+
+      group.add(pivot);
+      sweepers.push({ group: pivot, sweeper });
+    }
   }
 
   // Faixas turbo (Boost Pads): painel neon embutido no piso com chevrons animados.

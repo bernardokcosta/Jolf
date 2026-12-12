@@ -264,6 +264,8 @@ export interface CourseScene {
   movingWalls: { mesh: THREE.Group; wall: MovingWall }[];
   /** Discos giratórios de portais. */
   portalDiscs: THREE.Mesh[];
+  /** Anéis pulsantes de campos magnéticos / poços gravitacionais. */
+  magnetRings: { mesh: THREE.Mesh; attract: boolean; phase: number }[];
   /** Texturas de faixas turbo (animar offset.x para efeito de velocidade). */
   boostTextures: THREE.Texture[];
   /** Texturas de água (animar offset). */
@@ -609,6 +611,7 @@ export function buildCourse(hole: Hole): CourseScene {
   const sweepers: CourseScene['sweepers'] = [];
   const movingWalls: CourseScene['movingWalls'] = [];
   const portalDiscs: THREE.Mesh[] = [];
+  const magnetRings: CourseScene['magnetRings'] = [];
   const boostTextures: THREE.Texture[] = [];
   const waterTextures: THREE.Texture[] = [];
   const windStreaks: CourseScene['windStreaks'] = [];
@@ -1037,26 +1040,99 @@ export function buildCourse(hole: Hole): CourseScene {
       beacon.position.y = 0.67;
       pivot.add(beacon);
 
-      // Braço listrado estilo cancela de mini-golfe com friso metálico superior
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length, 0.32, 0.26), armMat);
-      arm.position.set(sweeper.length / 2, 0.27, 0);
-      arm.castShadow = true;
-      arm.receiveShadow = true;
-      pivot.add(arm);
+      // 1, 2 ou 4 braços listrados estilo cancela / porta giratória de mini-golfe
+      const blades = sweeper.blades ?? 1;
+      for (let b = 0; b < blades; b++) {
+        const bladeHolder = new THREE.Group();
+        bladeHolder.rotation.y = -(b * Math.PI * 2) / blades;
 
-      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length + 0.04, 0.06, 0.29), trimMat);
-      topTrim.position.set(sweeper.length / 2, 0.45, 0);
-      pivot.add(topTrim);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length, 0.32, 0.26), armMat);
+        arm.position.set(sweeper.length / 2, 0.27, 0);
+        arm.castShadow = true;
+        arm.receiveShadow = true;
+        bladeHolder.add(arm);
 
-      // Ponta reta metálica (sem esfera!) com refletor âmbar
-      const tipCap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.3), trimMat);
-      tipCap.position.set(sweeper.length, 0.28, 0);
-      tipCap.castShadow = true;
-      pivot.add(tipCap);
+        const topTrim = new THREE.Mesh(new THREE.BoxGeometry(sweeper.length + 0.04, 0.06, 0.29), trimMat);
+        topTrim.position.set(sweeper.length / 2, 0.45, 0);
+        bladeHolder.add(topTrim);
+
+        const tipCap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.3), trimMat);
+        tipCap.position.set(sweeper.length, 0.28, 0);
+        tipCap.castShadow = true;
+        bladeHolder.add(tipCap);
+
+        pivot.add(bladeHolder);
+      }
 
       group.add(pivot);
       sweepers.push({ group: pivot, sweeper });
     }
+  }
+
+  // Campos magnéticos / poços gravitacionais (roxo/ciano atrai, laranja/vermelho repele).
+  if (hole.magnets && hole.magnets.length > 0) {
+    hole.magnets.forEach((m, idx) => {
+      const attract = m.strength >= 0;
+      const hex = attract ? 0xa855f7 : 0xf97316;
+      const my = heightAt(hole, m.pos.x, m.pos.z);
+
+      const zoneDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(m.radius, 36),
+        new THREE.MeshBasicMaterial({
+          color: hex,
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+        }),
+      );
+      zoneDisc.rotation.x = -Math.PI / 2;
+      zoneDisc.position.set(m.pos.x, my + 0.026, m.pos.z);
+      group.add(zoneDisc);
+
+      const outerBorder = new THREE.Mesh(
+        new THREE.RingGeometry(m.radius - 0.1, m.radius, 36),
+        new THREE.MeshBasicMaterial({
+          color: hex,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      outerBorder.rotation.x = -Math.PI / 2;
+      outerBorder.position.set(m.pos.x, my + 0.03, m.pos.z);
+      group.add(outerBorder);
+
+      // Anel animado pulsante indicando direção (puxando p/ dentro ou empurrando p/ fora)
+      const pulseRing = new THREE.Mesh(
+        new THREE.RingGeometry(m.radius * 0.42, m.radius * 0.5, 32),
+        new THREE.MeshBasicMaterial({
+          color: attract ? 0x38bdf8 : 0xfef08a,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      pulseRing.rotation.x = -Math.PI / 2;
+      pulseRing.position.set(m.pos.x, my + 0.034, m.pos.z);
+      group.add(pulseRing);
+      magnetRings.push({ mesh: pulseRing, attract, phase: idx * 0.37 });
+
+      // Núcleo central discreto
+      const core = new THREE.Mesh(
+        new THREE.CircleGeometry(0.28, 20),
+        new THREE.MeshBasicMaterial({
+          color: attract ? 0xe879f9 : 0xef4444,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      core.rotation.x = -Math.PI / 2;
+      core.position.set(m.pos.x, my + 0.038, m.pos.z);
+      group.add(core);
+    });
   }
 
   // Faixas turbo (Boost Pads): painel neon embutido no piso com chevrons animados.
@@ -1233,6 +1309,21 @@ export function buildCourse(hole: Hole): CourseScene {
     holeDisc.position.set(hole.cup.pos.x, cupY + 0.035, hole.cup.pos.z);
     group.add(holeDisc);
 
+    // Aura dourada sutil ao redor do buraco para facilitar a leitura do objetivo à distância
+    const cupHalo = new THREE.Mesh(
+      new THREE.RingGeometry(hole.cup.radius + 0.08, hole.cup.radius + 0.26, 32),
+      new THREE.MeshBasicMaterial({
+        color: palette.isNight ? 0x45f7d6 : 0xfde047,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    cupHalo.rotation.x = -Math.PI / 2;
+    cupHalo.position.set(hole.cup.pos.x, cupY + 0.03, hole.cup.pos.z);
+    group.add(cupHalo);
+
     // Grupo da bandeira ancorado exatamente no centro do buraco (levanta quando a bola chega perto).
     flagGroup = new THREE.Group();
     flagGroup.position.set(hole.cup.pos.x, cupY, hole.cup.pos.z);
@@ -1338,9 +1429,108 @@ export function buildCourse(hole: Hole): CourseScene {
     isleBase.position.y = -1.42;
     isle.add(isleBase);
 
-    const kind = decoRng.int(0, 2);
-    const s = decoRng.range(0.75, 1.25);
-    if (kind === 0) {
+    const kind = decoRng.int(0, 3);
+    const s = decoRng.range(0.8, 1.3);
+    const theme = hole.theme ?? 'meadow';
+    if (kind === 3) {
+      // Marco temático 3D exclusivo por bioma!
+      const landmark = new THREE.Group();
+      if (theme === 'desert') {
+        // Pirâmide dourada
+        const pyr = new THREE.Mesh(
+          new THREE.ConeGeometry(1.15 * s, 1.55 * s, 4),
+          stdMat({ color: 0xeab308, roughness: 0.85, flatShading: true }),
+        );
+        pyr.position.y = 0.77 * s;
+        pyr.castShadow = true;
+        landmark.add(pyr);
+      } else if (theme === 'glacier') {
+        // Espiral de cristal de gelo translúcido
+        const crystalMat = stdMat({
+          color: 0x7dd3fc,
+          emissive: 0x0369a1,
+          emissiveIntensity: 0.35,
+          roughness: 0.15,
+          metalness: 0.25,
+          flatShading: true,
+        });
+        for (const [ox, oz, h, tilt] of [[0, 0, 2.2, 0], [0.45, 0.2, 1.35, 0.25], [-0.4, -0.15, 1.15, -0.22]] as const) {
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(0.32 * s, h * s, 6), crystalMat);
+          spire.position.set(ox * s, (h * s) / 2, oz * s);
+          spire.rotation.z = tilt;
+          spire.castShadow = true;
+          landmark.add(spire);
+        }
+      } else if (theme === 'candy') {
+        // Pirulito gigante colorido
+        const stick = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08 * s, 0.08 * s, 1.8 * s, 8),
+          stdMat({ color: 0xffffff, roughness: 0.4 }),
+        );
+        stick.position.y = 0.9 * s;
+        landmark.add(stick);
+        const candy = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.72 * s, 0.72 * s, 0.22 * s, 18),
+          stdMat({ color: decoRng.int(0, 1) === 0 ? 0xff4d94 : 0x38bdf8, roughness: 0.28 }),
+        );
+        candy.rotation.x = Math.PI / 2;
+        candy.position.y = 1.85 * s;
+        candy.castShadow = true;
+        landmark.add(candy);
+      } else if (theme === 'night') {
+        // Pilone cyberpunk neon flutuante
+        const pylon = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.65 * s, 0),
+          stdMat({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.85, roughness: 0.2 }),
+        );
+        pylon.scale.set(0.75, 1.8, 0.75);
+        pylon.position.y = 1.4 * s;
+        landmark.add(pylon);
+      } else if (theme === 'sunset') {
+        // Totem com lanterna quente brilhante
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14 * s, 0.2 * s, 1.8 * s, 6),
+          stdMat({ color: 0x7c2d12, roughness: 0.85 }),
+        );
+        post.position.y = 0.9 * s;
+        landmark.add(post);
+        const lantern = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.42 * s, 0),
+          stdMat({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.95, roughness: 0.2 }),
+        );
+        lantern.position.y = 2.0 * s;
+        landmark.add(lantern);
+      } else {
+        // Moinho clássico de mini-golfe no Prado!
+        const tower = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42 * s, 0.68 * s, 2.0 * s, 8),
+          stdMat({ color: 0xfef3c7, roughness: 0.8 }),
+        );
+        tower.position.y = 1.0 * s;
+        tower.castShadow = true;
+        landmark.add(tower);
+        const roof = new THREE.Mesh(
+          new THREE.ConeGeometry(0.6 * s, 0.75 * s, 8),
+          stdMat({ color: 0xef4444, roughness: 0.7 }),
+        );
+        roof.position.y = 2.35 * s;
+        landmark.add(roof);
+        const sails = new THREE.Group();
+        sails.position.set(0, 1.65 * s, 0.48 * s);
+        for (let b = 0; b < 4; b++) {
+          const sail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22 * s, 1.05 * s, 0.05 * s),
+            stdMat({ color: 0xd97706, roughness: 0.75 }),
+          );
+          sail.rotation.z = (b * Math.PI) / 2;
+          sail.position.set(Math.sin((b * Math.PI) / 2) * 0.52 * s, Math.cos((b * Math.PI) / 2) * 0.52 * s, 0);
+          sails.add(sail);
+        }
+        landmark.add(sails);
+      }
+      landmark.rotation.y = decoRng.range(0, Math.PI * 2);
+      isle.add(landmark);
+    } else if (kind === 0) {
       const tree = buildPineTree(palette, s);
       tree.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(tree);
@@ -1378,6 +1568,7 @@ export function buildCourse(hole: Hole): CourseScene {
     sweepers,
     movingWalls,
     portalDiscs,
+    magnetRings,
     boostTextures,
     waterTextures,
     windStreaks,

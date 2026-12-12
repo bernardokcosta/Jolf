@@ -29,7 +29,8 @@ export type TrapKind =
   | 'sweeper'
   | 'boost'
   | 'portal'
-  | 'movingWall';
+  | 'movingWall'
+  | 'magnet';
 
 export const HOLE_THEMES: readonly HoleTheme[] = [
   'meadow',

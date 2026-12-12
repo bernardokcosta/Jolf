@@ -229,6 +229,18 @@ export const BALL_HATS: readonly BallHatMeta[] = [
   { id: 'viking', emoji: '⚔️', label: 'Viking' },
   { id: 'chicken', emoji: '🐔', label: 'Galinha' },
   { id: 'claudecode', emoji: '🦀', label: 'Claude Code' },
+  { id: 'wizard', emoji: '🧙', label: 'Mago' },
+  { id: 'chef', emoji: '👨‍🍳', label: 'Chef' },
+  { id: 'pirate', emoji: '🏴‍☠️', label: 'Pirata' },
+  { id: 'santa', emoji: '🎅', label: 'Noel' },
+  { id: 'sombrero', emoji: '🪅', label: 'Sombrero' },
+  { id: 'headphones', emoji: '🎧', label: 'Headset' },
+  { id: 'cat', emoji: '🐱', label: 'Gatinho' },
+  { id: 'bunny', emoji: '🐰', label: 'Coelho' },
+  { id: 'frog', emoji: '🐸', label: 'Sapinho' },
+  { id: 'astronaut', emoji: '👨‍🚀', label: 'Astronauta' },
+  { id: 'fire', emoji: '🔥', label: 'Chamas' },
+  { id: 'duck', emoji: '🦆', label: 'Patinho' },
 ] as const;
 
 export const BALL_TRAILS: readonly BallTrailMeta[] = [
@@ -1044,6 +1056,209 @@ export function buildBallHat(hatId: string, accentHex: number): THREE.Group | nu
           eye.position.set(sx, 0.19, sz);
           g.add(eye);
         }
+      }
+      break;
+    }
+    case 'wizard': {
+      const indigo = std({ color: 0x312e81, roughness: 0.55 });
+      const gold = std({ color: 0xfacc15, metalness: 0.7, emissive: 0x422006 });
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.035, 18), indigo);
+      brim.position.y = 0.02;
+      g.add(brim);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.07, 14), gold);
+      band.position.y = 0.07;
+      g.add(band);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.52, 14), indigo);
+      cone.position.set(0, 0.32, -0.03);
+      cone.rotation.x = -0.18;
+      g.add(cone);
+      break;
+    }
+    case 'chef': {
+      const white = std({ color: 0xffffff, roughness: 0.6 });
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.19, 0.16, 16), white);
+      band.position.y = 0.08;
+      g.add(band);
+      for (const [px, py, pz, r] of [
+        [0, 0.25, 0, 0.16],
+        [0.12, 0.22, 0.08, 0.12],
+        [-0.12, 0.22, 0.08, 0.12],
+        [0.12, 0.22, -0.08, 0.12],
+        [-0.12, 0.22, -0.08, 0.12],
+      ] as const) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), white);
+        puff.position.set(px, py, pz);
+        g.add(puff);
+      }
+      break;
+    }
+    case 'pirate': {
+      const black = std({ color: 0x18181b, roughness: 0.65 });
+      const gold = std({ color: 0xfacc15, metalness: 0.7 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.18), black);
+      body.position.y = 0.13;
+      g.add(body);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.2), gold);
+      trim.position.y = 0.24;
+      g.add(trim);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), std({ color: 0xffffff }));
+      skull.position.set(0, 0.14, 0.095);
+      g.add(skull);
+      break;
+    }
+    case 'santa': {
+      const red = std({ color: 0xdc2626, roughness: 0.6 });
+      const white = std({ color: 0xffffff, roughness: 0.8 });
+      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.055, 10, 20), white);
+      trim.rotation.x = Math.PI / 2;
+      trim.position.y = 0.04;
+      g.add(trim);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.42, 14), red);
+      cone.position.set(0, 0.24, -0.06);
+      cone.rotation.x = -0.35;
+      g.add(cone);
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), white);
+      pom.position.set(0, 0.4, -0.18);
+      g.add(pom);
+      break;
+    }
+    case 'sombrero': {
+      const straw = std({ color: 0xfbbf24, roughness: 0.75 });
+      const red = std({ color: 0xef4444 });
+      const green = std({ color: 0x22c55e });
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.42, 0.05, 22), straw);
+      brim.position.y = 0.03;
+      g.add(brim);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.035, 8, 24), red);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.045;
+      g.add(rim);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.07, 16), green);
+      band.position.y = 0.08;
+      g.add(band);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.28, 16), straw);
+      crown.position.y = 0.22;
+      g.add(crown);
+      break;
+    }
+    case 'headphones': {
+      const dark = std({ color: 0x1e293b, roughness: 0.35, metalness: 0.5 });
+      const neon = std({ color: 0x00f5d4, emissive: 0x00c2a8, emissiveIntensity: 0.85 });
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.038, 10, 22, Math.PI), dark);
+      arc.position.y = -0.14;
+      g.add(arc);
+      for (const sx of [-0.28, 0.28]) {
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 14), dark);
+        cup.rotation.z = Math.PI / 2;
+        cup.position.set(sx, -0.14, 0);
+        g.add(cup);
+        const led = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 8, 16), neon);
+        led.rotation.y = Math.PI / 2;
+        led.position.set(sx + (sx > 0 ? 0.042 : -0.042), -0.14, 0);
+        g.add(led);
+      }
+      break;
+    }
+    case 'cat': {
+      const fur = std({ color: 0x18181b, roughness: 0.65 });
+      const pink = std({ color: 0xf472b6, roughness: 0.5 });
+      for (const sx of [-0.15, 0.15]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 4), fur);
+        ear.position.set(sx, 0.1, 0);
+        ear.rotation.z = -sx * 1.4;
+        g.add(ear);
+        const inner = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 4), pink);
+        inner.position.set(sx, 0.09, 0.035);
+        inner.rotation.z = -sx * 1.4;
+        g.add(inner);
+      }
+      break;
+    }
+    case 'bunny': {
+      const white = std({ color: 0xffffff, roughness: 0.65 });
+      const pink = std({ color: 0xf9a8d4, roughness: 0.5 });
+      for (const sx of [-0.11, 0.11]) {
+        const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.24, 6, 10), white);
+        ear.position.set(sx, 0.18, 0);
+        ear.rotation.z = -sx * 1.1;
+        g.add(ear);
+        const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.16, 4, 8), pink);
+        inner.position.set(sx, 0.18, 0.032);
+        inner.rotation.z = -sx * 1.1;
+        g.add(inner);
+      }
+      break;
+    }
+    case 'frog': {
+      const green = std({ color: 0x22c55e, roughness: 0.55 });
+      const white = std({ color: 0xffffff });
+      const black = std({ color: 0x09090b });
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), green);
+      cap.position.y = -0.02;
+      g.add(cap);
+      for (const sx of [-0.13, 0.13]) {
+        const bump = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), green);
+        bump.position.set(sx, 0.22, 0.04);
+        g.add(bump);
+        const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), white);
+        eyeW.position.set(sx, 0.23, 0.1);
+        g.add(eyeW);
+        const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), black);
+        pupil.position.set(sx, 0.23, 0.145);
+        g.add(pupil);
+      }
+      break;
+    }
+    case 'astronaut': {
+      const white = std({ color: 0xf8fafc, roughness: 0.22, metalness: 0.2 });
+      const goldVisor = std({ color: 0xf59e0b, roughness: 0.08, metalness: 0.9, emissive: 0x451a03 });
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65), white);
+      helmet.position.y = -0.06;
+      g.add(helmet);
+      const visor = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), goldVisor);
+      visor.scale.set(1.0, 0.65, 0.6);
+      visor.position.set(0, 0.05, 0.16);
+      g.add(visor);
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.16, 6), std({ color: 0x94a3b8 }));
+      ant.position.set(0.22, 0.18, 0);
+      g.add(ant);
+      break;
+    }
+    case 'fire': {
+      const red = std({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.85, roughness: 0.3 });
+      const orange = std({ color: 0xf97316, emissive: 0xc2410c, emissiveIntensity: 0.9, roughness: 0.3 });
+      const yellow = std({ color: 0xfde047, emissive: 0xca8a04, emissiveIntensity: 0.95, roughness: 0.25 });
+      const center = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.42, 8), yellow);
+      center.position.y = 0.2;
+      g.add(center);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const fl = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.28 + (i % 2) * 0.08, 7), i % 2 === 0 ? orange : red);
+        fl.position.set(Math.cos(a) * 0.13, 0.14, Math.sin(a) * 0.13);
+        fl.rotation.z = -Math.cos(a) * 0.25;
+        fl.rotation.x = Math.sin(a) * 0.25;
+        g.add(fl);
+      }
+      break;
+    }
+    case 'duck': {
+      const yellow = std({ color: 0xfacc15, roughness: 0.32 });
+      const orange = std({ color: 0xf97316, roughness: 0.35 });
+      const black = std({ color: 0x09090b });
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), yellow);
+      body.scale.set(0.95, 0.82, 1.25);
+      body.position.set(0, 0.1, -0.02);
+      g.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), yellow);
+      head.position.set(0, 0.24, 0.1);
+      g.add(head);
+      const bill = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.11), orange);
+      bill.position.set(0, 0.22, 0.23);
+      g.add(bill);
+      for (const sx of [-0.065, 0.065]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), black);
+        eye.position.set(sx, 0.27, 0.19);
+        g.add(eye);
       }
       break;
     }

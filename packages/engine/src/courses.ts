@@ -31,8 +31,8 @@ export interface CourseBlueprint {
   surfaces?: readonly [number, number, Exclude<SurfaceKind, 'grass' | 'grassAlt'>, number?][];
   /** Ventiladores [cx, cy, dirX, dirZ, force?]. */
   fans?: readonly [number, number, number, number, number?][];
-  /** Varredores [cx, cy, length?, angularSpeed?]. */
-  sweepers?: readonly [number, number, number?, number?][];
+  /** Varredores [cx, cy, length?, angularSpeed?, blades?]. */
+  sweepers?: readonly [number, number, number?, number?, (1 | 2 | 4)?][];
   /** Rampas de 3 células em linha reta: [startX, startY, dirX, dirY, rise?]. */
   ramps?: readonly [number, number, 1 | -1 | 0, 1 | -1 | 0, number?][];
   /** Faixas turbo [cx, cy, dirX, dirZ, speed?]. */
@@ -41,6 +41,8 @@ export interface CourseBlueprint {
   portals?: readonly [number, number, number, number, number?][];
   /** Portões deslizantes [cx, cz, halfLenCells, angleRad, axisXCells, axisZCells, speed?, phase?]. */
   movingWalls?: readonly [number, number, number, number, number, number, number?, number?][];
+  /** Campos magnéticos / poços gravitacionais [cx, cz, radius, strength] (>0 atrai, <0 repele). */
+  magnets?: readonly [number, number, number, number][];
 }
 
 function cellKey(x: number, y: number): string {
@@ -145,7 +147,7 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
     archetype: bp.archetype,
     floorRects: cells.map((c) => cellRect(c.x, c.y, 0)),
     tee,
-    cup: { pos: cupPos, radius: 0.48, captureSpeed: 5.2 },
+    cup: { pos: cupPos, radius: 0.48, captureSpeed: 6.4 },
     walls,
     bumpers: [],
     fans: [],
@@ -155,6 +157,7 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
     boosts: [],
     portals: [],
     movingWalls: [],
+    magnets: [],
   };
 
   const trapTypes: TrapKind[] = [];
@@ -187,12 +190,13 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
     trapTypes.push('fan');
   }
 
-  for (const [cx, cy, length, speed] of bp.sweepers ?? []) {
+  for (const [cx, cy, length, speed, blades] of bp.sweepers ?? []) {
     hole.sweepers.push({
       center: { x: (cx + 0.5) * COURSE_CELL, z: (cy + 0.5) * COURSE_CELL },
       length: length ?? 1.65,
       angle0: (bp.id * 0.9) % (Math.PI * 2),
       angularSpeed: speed ?? (bp.id % 2 === 0 ? 0.95 : -0.95),
+      ...(blades ? { blades } : {}),
     });
     trapTypes.push('sweeper');
   }
@@ -252,6 +256,15 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
       phase: phase ?? 0,
     });
     trapTypes.push('movingWall');
+  }
+
+  for (const [mx, mz, radius, strength] of bp.magnets ?? []) {
+    hole.magnets!.push({
+      pos: { x: mx * COURSE_CELL, z: mz * COURSE_CELL },
+      radius,
+      strength,
+    });
+    trapTypes.push('magnet');
   }
 
   return { hole, par: bp.par, trapTypes };
@@ -399,6 +412,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     chamfers: [[5, 0, 'NE'], [0, 2, 'SW']],
     superWalls: [[1.6, 0.3, 2.4, 1.1], [3.6, 2.7, 4.4, 1.9]],
     bumpers: [[3.0, 1.5, 0.6], [1.8, 2.2, 0.5], [4.2, 0.8, 0.5]],
+    magnets: [[3.0, 0.7, 2.6, 8.5], [3.0, 2.3, 2.6, -9.5]],
   },
   {
     id: 12,
@@ -437,6 +451,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [3.7, 0.7, 0.42],
       [3.7, 2.3, 0.42],
     ],
+    magnets: [[2.5, 0.5, 2.4, 9.0], [2.5, 2.5, 2.4, 9.0]],
   },
   {
     id: 15,
@@ -476,6 +491,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [4.4, 2.0, 0.45],
     ],
     superWalls: [[3.2, 0.2, 3.8, 0.2], [3.2, 2.8, 3.8, 2.8]],
+    magnets: [[3.2, 1.5, 3.0, -11.0]],
   },
   {
     id: 18,
@@ -655,6 +671,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     ],
     bumpers: [[6.2, 0.6, 0.48]],
     surfaces: [[6, 2, 'sand', 0.5]],
+    magnets: [[1.6, 1.5, 2.5, -9.0]],
   },
   {
     id: 33,
@@ -668,6 +685,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [7.5, 0.5, 10.5, 1.5, 0xff40ff],
     ],
     bumpers: [[6.5, 1.0, 0.5]],
+    magnets: [[6.5, 1.0, 2.8, 10.5]],
   },
   {
     id: 34,
@@ -716,6 +734,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     ],
     bumpers: [[5.5, 1.5, 0.55]],
     superWalls: [[1.5, 1.5, 2.2, 1.5]],
+    magnets: [[5.5, 1.5, 2.8, -10.5]],
   },
   {
     id: 38,
@@ -727,6 +746,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     portals: [[2.5, 0.5, 5.5, 0.5, 0xff40ff]],
     movingWalls: [[2.0, 0.5, 0.24, Math.PI / 2, 0, 0.25, 1.8, 0]],
     surfaces: [[3, 2, 'ice', 0.3]],
+    magnets: [[3.5, 0.5, 2.6, 11.5]],
   },
   {
     id: 39,
@@ -735,7 +755,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     archetype: 'island',
     par: 4,
     grid: ['T###..####', '####..###C'],
-    sweepers: [[2, 0, 1.5, 1.0], [7, 0, 1.5, -1.0]],
+    sweepers: [[2, 0, 1.5, 1.0, 2], [7, 0, 1.5, -1.0, 4]],
     portals: [[3.5, 1.5, 6.5, 0.5, 0xffe600]],
   },
   {
@@ -1122,7 +1142,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     archetype: 'dogleg',
     par: 3,
     grid: ['T######C'],
-    sweepers: [[2, 0, 1.6, 1.0], [4, 0, 1.6, -1.0], [5, 0, 1.55, 1.15]],
+    sweepers: [[2, 0, 1.6, 1.0, 2], [4, 0, 1.6, -1.0, 2], [5, 0, 1.55, 1.15, 2]],
   },
   {
     id: 73,
@@ -1141,7 +1161,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     archetype: 'arena',
     par: 4,
     grid: ['T#####', '######', '#####C'],
-    sweepers: [[2, 1, 1.6, 1.0], [4, 1, 1.6, -1.0]],
+    sweepers: [[2, 1, 1.6, 0.85, 4], [4, 1, 1.6, -0.85, 4]],
     movingWalls: [[3.0, 0.5, 0.3, 0, 0.45, 0, 1.6, 0], [3.0, 2.5, 0.3, 0, 0.45, 0, 1.6, Math.PI]],
   },
   {
@@ -1173,7 +1193,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     archetype: 'arena',
     par: 3,
     grid: ['######', 'T####C', '######'],
-    sweepers: [[3, 1, 1.7, 1.05]],
+    sweepers: [[3, 1, 1.7, 0.9, 4]],
     movingWalls: [[4.5, 1.5, 0.35, Math.PI / 2, 0, 0.6, 1.5, 0]],
     surfaces: [[2, 0, 'sand', 0.55], [2, 2, 'sand', 0.55]],
   },
@@ -1293,6 +1313,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     bumpers: [[2.5, 2.5, 0.55], [2.5, 1.4, 0.45], [2.5, 3.6, 0.45]],
     boosts: [[2, 1, 1, 0, 13.5]],
     surfaces: [[1, 2, 'sand', 0.85]],
+    magnets: [[2.5, 2.5, 3.0, 10.5]],
   },
   {
     id: 88,
@@ -1325,6 +1346,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     grid: ['T######', '#######', '######C'],
     superWalls: [[2.0, 0.7, 3.4, 0.7], [3.6, 2.3, 5.0, 2.3]],
     bumpers: [[3.5, 1.5, 0.6]],
+    sweepers: [[3, 1, 1.6, 0.8, 4]],
     surfaces: [[1, 2, 'sand', 0.55], [5, 0, 'ice', 0.4]],
     movingWalls: [[5.8, 1.5, 0.32, Math.PI / 2, 0, 0.55, 1.5, 0]],
   },
@@ -1353,8 +1375,8 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     par: 4,
     grid: ['##....##', 'T######C', '##....##'],
     boosts: [[2, 1, 1, 0, 15]],
-    sweepers: [[3, 1, 1.55, 1.05]],
-    movingWalls: [[5.0, 1.5, 0.25, Math.PI / 2, 0, 0.25, 1.6, 0]],
+    sweepers: [[3, 1, 1.55, 1.0, 2]],
+    movingWalls: [[5.0, 1.5, 0.22, Math.PI / 2, 0, 0.20, 1.6, 0]],
     bumpers: [[6.3, 0.8, 0.45], [6.3, 2.2, 0.45]],
   },
   {
@@ -1368,6 +1390,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     fans: [[3, 1, 0, 1, 10], [4, 1, 0, -1, 10]],
     bumpers: [[1.8, 2.2, 0.5], [5.2, 0.8, 0.5], [3.5, 0.5, 0.45], [3.5, 2.5, 0.45]],
     boosts: [[1, 0, 1, 0, 15]],
+    magnets: [[3.5, 1.5, 3.2, -12.0]],
   },
   {
     id: 94,
@@ -1416,7 +1439,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     grid: ['T######', '#######', '######C'],
     walls: [[2.2, 0.0, 2.2, 1.5], [4.8, 3.0, 4.8, 1.5]],
     surfaces: [[1, 0, 'ice', 0.25], [3, 1, 'ice', 0.25], [5, 0, 'sand', 0.6]],
-    sweepers: [[3, 1, 1.5, 1.05]],
+    sweepers: [[3, 1, 1.5, 0.85, 4]],
     movingWalls: [[6.0, 1.5, 0.3, Math.PI / 2, 0, 0.5, 1.6, 0]],
   },
   {
@@ -1428,7 +1451,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     grid: ['##..##..##', 'T########C', '##..##..##'],
     boosts: [[2, 1, 1, 0, 15]],
     fans: [[3, 1, 1, 0, 9.5]],
-    sweepers: [[6, 1, 1.55, -1.05]],
+    sweepers: [[6, 1, 1.55, -0.95, 2]],
     portals: [[4.5, 0.5, 8.5, 2.5, 0xffe600]],
     surfaces: [[5, 2, 'sand', 0.6]],
   },
@@ -1457,7 +1480,8 @@ export const COURSES_100: readonly CourseBlueprint[] = [
     ramps: [[2, 0, 1, 0, 1.05]],
     chamfers: [[6, 0, 'NE'], [6, 3, 'SW']],
     portals: [[6.5, 2.5, 10.5, 0.5, 0x00e5ff]],
-    sweepers: [[8, 3, 1.45, 1.05]],
+    sweepers: [[8, 3, 1.45, 0.95, 2]],
     movingWalls: [[10.5, 1.5, 0.24, 0, 0.35, 0, 1.6, 0]],
+    magnets: [[10.5, 1.5, 2.6, 8.5]],
   },
 ];

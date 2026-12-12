@@ -82,6 +82,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
     ballHats: Map<string, THREE.Group>;
+    ballLabels: Map<string, THREE.Sprite>;
     preview: THREE.Points;
     previewVisible: boolean;
     aimRing: THREE.Mesh;
@@ -213,6 +214,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       balls: new Map(),
       ballShadows: new Map(),
       ballHats: new Map(),
+      ballLabels: new Map(),
       preview,
       previewVisible: false,
       aimRing,
@@ -495,6 +497,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         for (const disc of course.portalDiscs) {
           disc.rotation.z = t * 2.2;
         }
+        // Anéis pulsantes de campos magnéticos (encolhem se atraem, expandem se repelem!)
+        for (const mr of course.magnetRings) {
+          const cycle = (t * 0.75 + mr.phase) % 1;
+          const k = mr.attract ? 1 - cycle : cycle;
+          const s = 0.25 + k * 1.65;
+          mr.mesh.scale.set(s, s, 1);
+          (mr.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(cycle * Math.PI) * 0.72;
+        }
         // Chevrons das faixas turbo deslizam continuamente
         for (const bTex of course.boostTextures) {
           bTex.offset.x = -((t * 1.45) % 1);
@@ -622,11 +632,18 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         for (const mesh of state.balls.values()) mesh.visible = false;
         for (const sh of state.ballShadows.values()) sh.visible = false;
         for (const hat of state.ballHats.values()) hat.visible = false;
+        for (const lbl of state.ballLabels.values()) lbl.visible = false;
 
         const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
 
         snap.players.forEach((player, seat) => {
-          const { ball, shadow, hat } = ensureBall(state, player.userId, seat, player.skin);
+          const { ball, shadow, hat, label } = ensureBall(
+            state,
+            player.userId,
+            seat,
+            player.skin,
+            player.name,
+          );
           const pushedPos = otherAnimPos.get(player.userId) ?? null;
           const isAnimating =
             (animUser === player.userId && animPos !== null) || pushedPos !== null;
@@ -636,6 +653,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             ball.visible = false;
             shadow.visible = false;
             if (hat) hat.visible = false;
+            if (label) label.visible = false;
             return;
           }
           ball.visible = true;
@@ -660,6 +678,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             hat.position.set(px, py + BALL_RADIUS * 0.88, pz);
             const prop = hat.userData.propeller as THREE.Group | undefined;
             if (prop) prop.rotation.y = t * 14;
+          }
+          if (label) {
+            // Etiqueta discreta acima da bola; some na sua bola enquanto você mira para nunca atrapalhar!
+            const isLocalAimingMe = state.dragging && player.userId === store.context?.userId;
+            label.visible = !isLocalAimingMe;
+            label.position.set(px, py + BALL_RADIUS + (hat ? 0.92 : 0.56), pz);
+            const mat = label.material as THREE.SpriteMaterial;
+            mat.opacity = player.userId === snap.currentPlayerId ? 0.92 : 0.72;
           }
 
           const dx = px - prevX;
@@ -1019,6 +1045,7 @@ function disposeScene(state: {
   balls: Map<string, THREE.Mesh>;
   ballShadows: Map<string, THREE.Mesh>;
   ballHats: Map<string, THREE.Group>;
+  ballLabels: Map<string, THREE.Sprite>;
   preview: THREE.Points;
   aimRing: THREE.Mesh;
   trail: THREE.Points;
@@ -1029,6 +1056,13 @@ function disposeScene(state: {
     disposeGroup(hat);
   }
   state.ballHats.clear();
+  for (const lbl of state.ballLabels.values()) {
+    state.scene.remove(lbl);
+    const mat = lbl.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+  }
+  state.ballLabels.clear();
   for (const b of state.bursts) {
     state.scene.remove(b.sprite);
     (b.sprite.material as THREE.Material).dispose();
@@ -1061,22 +1095,88 @@ function disposeScene(state: {
   (state.trail.material as THREE.Material).dispose();
 }
 
+function buildNameTagSprite(name: string, seatColor: number): THREE.Sprite | null {
+  if (typeof document === 'undefined') return null;
+  const W = 256;
+  const H = 72;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  const label = name.trim().slice(0, 12) || 'Player';
+  const dotColor = `#${seatColor.toString(16).padStart(6, '0')}`;
+
+  // Pílula escura translúcida + setinha apontando para a bola
+  const pillX = 18;
+  const pillY = 8;
+  const pillW = W - 36;
+  const pillH = 42;
+  const r = 21;
+  ctx.fillStyle = 'rgba(10, 18, 28, 0.82)';
+  ctx.beginPath();
+  ctx.moveTo(pillX + r, pillY);
+  ctx.lineTo(pillX + pillW - r, pillY);
+  ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+  ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+  ctx.lineTo(W / 2 + 9, pillY + pillH);
+  ctx.lineTo(W / 2, pillY + pillH + 13);
+  ctx.lineTo(W / 2 - 9, pillY + pillH);
+  ctx.lineTo(pillX + r, pillY + pillH);
+  ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + r);
+  ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = dotColor;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Bolinha colorida + nome limpo
+  ctx.fillStyle = dotColor;
+  ctx.beginPath();
+  ctx.arc(44, pillY + pillH / 2, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 23px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 62, pillY + pillH / 2 + 1, pillW - 60);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    }),
+  );
+  sprite.scale.set(1.55, 0.44, 1);
+  return sprite;
+}
+
 function ensureBall(
   state: {
     scene: THREE.Scene;
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
     ballHats: Map<string, THREE.Group>;
+    ballLabels: Map<string, THREE.Sprite>;
   },
   userId: string,
   seat: number,
   skin?: string,
-): { ball: THREE.Mesh; shadow: THREE.Mesh; hat: THREE.Group | null } {
+  playerName?: string,
+): { ball: THREE.Mesh; shadow: THREE.Mesh; hat: THREE.Group | null; label: THREE.Sprite | null } {
   const seatColor = SEAT_COLORS[seat % SEAT_COLORS.length]!;
   const cos = parseBallCosmetics(skin);
   const accentHex = resolveAccentHex(cos.color, seatColor);
   const skinKey = `${cos.skin}:${cos.color}:${seatColor}`;
   const hatKey = `${cos.hat}:${accentHex}`;
+  const labelKey = `${(playerName ?? '').trim().slice(0, 12)}:${seatColor}`;
 
   let ball = state.balls.get(userId);
   let shadow = state.ballShadows.get(userId);
@@ -1125,7 +1225,25 @@ function ensureBall(
     }
   }
 
-  return { ball, shadow, hat };
+  let label = state.ballLabels.get(userId) ?? null;
+  if (playerName && label?.userData.labelKey !== labelKey) {
+    if (label) {
+      state.scene.remove(label);
+      const mat = label.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      state.ballLabels.delete(userId);
+      label = null;
+    }
+    label = buildNameTagSprite(playerName, seatColor);
+    if (label) {
+      label.userData.labelKey = labelKey;
+      state.scene.add(label);
+      state.ballLabels.set(userId, label);
+    }
+  }
+
+  return { ball, shadow, hat, label };
 }
 
 const burstTexCache = new Map<string, THREE.Texture>();

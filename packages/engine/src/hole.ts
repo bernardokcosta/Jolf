@@ -55,7 +55,7 @@ export interface HeightPatch {
   gradZ: number;
 }
 
-/** Braço giratório (varredor): segmento do centro até a ponta, ângulo em função do tempo de simulação. */
+/** Braço giratório (varredor / porta giratória): 1, 2 ou 4 pás em torno do centro. */
 export interface Sweeper {
   center: Point2;
   length: number;
@@ -63,6 +63,16 @@ export interface Sweeper {
   angle0: number;
   /** Velocidade angular (rad/s, com sinal). */
   angularSpeed: number;
+  /** Quantidade de pás (1 = cancela simples, 2 = hélice dupla, 4 = porta giratória em cruz). */
+  blades?: 1 | 2 | 4;
+}
+
+/** Campo magnético / poço gravitacional circular (strength > 0 atrai/curva, strength < 0 repele). */
+export interface MagnetZone {
+  pos: Point2;
+  radius: number;
+  /** Força radial (u/s²). Positivo = atrator/estilingue gravitacional; negativo = repulsor. */
+  strength: number;
 }
 
 /** Faixa turbo: acelera a bola rapidamente na direção indicada. */
@@ -136,6 +146,7 @@ export interface Hole {
   boosts?: BoostPad[];
   portals?: PortalPair[];
   movingWalls?: MovingWall[];
+  magnets?: MagnetZone[];
 }
 
 export function rectContains(rect: Rect, p: Point2): boolean {

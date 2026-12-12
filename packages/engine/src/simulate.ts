@@ -234,7 +234,7 @@ function isInsideSweeperReach(hole: Hole, pos: Point2): boolean {
   return false;
 }
 
-/** Colide a bola com o braço giratório considerando a velocidade tangencial do braço (whack real!). */
+/** Colide a bola com todas as pás do varredor/porta giratória (1, 2 ou 4 pás). */
 function collideSweeper(
   pos: Point2,
   vel: Vec2,
@@ -242,58 +242,83 @@ function collideSweeper(
   time: number,
   restitution: number,
 ): boolean {
-  const seg = sweeperSegment(sweeper, time);
-  const closest = closestPointOnSegment(pos, seg.a, seg.b);
-  let nx = pos.x - closest.x;
-  let nz = pos.z - closest.z;
-  const dist = Math.hypot(nx, nz);
+  const blades = sweeper.blades ?? 1;
+  const baseAngle = sweeper.angle0 + sweeper.angularSpeed * time;
   const armHalfWidth = 0.14;
   const minDist = BALL_RADIUS + armHalfWidth;
-  if (dist >= minDist) return false;
+  let hitAny = false;
 
-  const rx = closest.x - sweeper.center.x;
-  const rz = closest.z - sweeper.center.z;
-  // Velocidade tangencial do braço no ponto de contato: ω × r no plano XZ.
-  const armVx = -sweeper.angularSpeed * rz;
-  const armVz = sweeper.angularSpeed * rx;
-
-  if (dist > 1e-9) {
-    nx /= dist;
-    nz /= dist;
-  } else {
-    const abx = seg.b.x - seg.a.x;
-    const abz = seg.b.z - seg.a.z;
-    const len = Math.hypot(abx, abz) || 1;
-    nx = -abz / len;
-    nz = abx / len;
-    if (armVx * nx + armVz * nz < 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-  }
-
-  pos.x = closest.x + nx * minDist;
-  pos.z = closest.z + nz * minDist;
-
-  const rvx = vel.x - armVx;
-  const rvz = vel.z - armVz;
-  const rvn = rvx * nx + rvz * nz;
-  if (rvn < 0) {
-    vel.x -= (1 + restitution) * rvn * nx;
-    vel.z -= (1 + restitution) * rvn * nz;
-  }
-  return true;
-}
-
-function sweeperSegment(sweeper: Sweeper, time: number): { a: Point2; b: Point2 } {
-  const angle = sweeper.angle0 + sweeper.angularSpeed * time;
-  return {
-    a: sweeper.center,
-    b: {
+  for (let b = 0; b < blades; b++) {
+    const angle = baseAngle + (b * Math.PI * 2) / blades;
+    const segA = sweeper.center;
+    const segB = {
       x: sweeper.center.x + Math.cos(angle) * sweeper.length,
       z: sweeper.center.z + Math.sin(angle) * sweeper.length,
-    },
-  };
+    };
+    const closest = closestPointOnSegment(pos, segA, segB);
+    let nx = pos.x - closest.x;
+    let nz = pos.z - closest.z;
+    const dist = Math.hypot(nx, nz);
+    if (dist >= minDist) continue;
+
+    const rx = closest.x - sweeper.center.x;
+    const rz = closest.z - sweeper.center.z;
+    const armVx = -sweeper.angularSpeed * rz;
+    const armVz = sweeper.angularSpeed * rx;
+
+    if (dist > 1e-9) {
+      nx /= dist;
+      nz /= dist;
+    } else {
+      const abx = segB.x - segA.x;
+      const abz = segB.z - segA.z;
+      const len = Math.hypot(abx, abz) || 1;
+      nx = -abz / len;
+      nz = abx / len;
+      if (armVx * nx + armVz * nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+    }
+
+    pos.x = closest.x + nx * minDist;
+    pos.z = closest.z + nz * minDist;
+
+    const rvx = vel.x - armVx;
+    const rvz = vel.z - armVz;
+    const rvn = rvx * nx + rvz * nz;
+    if (rvn < 0) {
+      vel.x -= (1 + restitution) * rvn * nx;
+      vel.z -= (1 + restitution) * rvn * nz;
+    }
+    hitAny = true;
+  }
+  return hitAny;
+}
+
+function addMagnetAccel(hole: Hole, pos: Point2): Vec2 {
+  if (!hole.magnets || hole.magnets.length === 0) return { x: 0, z: 0 };
+  let ax = 0;
+  let az = 0;
+  for (const m of hole.magnets) {
+    const dx = m.pos.x - pos.x;
+    const dz = m.pos.z - pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= m.radius || dist < 0.25) continue;
+    // Queda suave da força perto da borda (sem puxão brusco no centro).
+    const falloff = 1 - dist / m.radius;
+    const mag = m.strength * (0.35 + 0.65 * falloff);
+    ax += (dx / dist) * mag;
+    az += (dz / dist) * mag;
+  }
+  return { x: ax, z: az };
+}
+
+function isCapturedByCup(hole: Hole, pos: Point2, speed: number): boolean {
+  const distToCup = Math.hypot(pos.x - hole.cup.pos.x, pos.z - hole.cup.pos.z);
+  if (distToCup <= hole.cup.radius * 0.42 && speed <= hole.cup.captureSpeed * 1.15) return true;
+  if (distToCup <= hole.cup.radius * 0.78 && speed <= hole.cup.captureSpeed) return true;
+  return false;
 }
 
 export function simulateShot(
@@ -357,6 +382,9 @@ export function simulateShot(
         }
       }
     }
+    const magAcc = addMagnetAccel(hole, pos);
+    ax += magAcc.x;
+    az += magAcc.z;
     const slope = slopeAt(hole, pos.x, pos.z);
     ax += -SLOPE_GRAVITY * slope.x;
     az += -SLOPE_GRAVITY * slope.z;
@@ -455,10 +483,9 @@ export function simulateShot(
         break;
       }
 
-      // Buraco: captura em movimento só com velocidade baixa.
-      const distToCup = Math.hypot(pos.x - hole.cup.pos.x, pos.z - hole.cup.pos.z);
+      // Buraco: captura suave (um pouquinho mais generosa no centro exato, sem ficar roubada).
       const subSpeed = Math.hypot(vel.x, vel.z);
-      if (distToCup <= hole.cup.radius * 0.7 && subSpeed <= hole.cup.captureSpeed) {
+      if (isCapturedByCup(hole, pos, subSpeed)) {
         early = finish('holed', hole.cup.pos, step);
         break;
       }
@@ -649,6 +676,9 @@ function simulateMultiBallShot(
           }
         }
       }
+      const magAcc = addMagnetAccel(hole, b.pos);
+      ax += magAcc.x;
+      az += magAcc.z;
       const slope = slopeAt(hole, b.pos.x, b.pos.z);
       ax += -SLOPE_GRAVITY * slope.x;
       az += -SLOPE_GRAVITY * slope.z;
@@ -797,9 +827,8 @@ function simulateMultiBallShot(
           continue;
         }
 
-        const distToCup = Math.hypot(b.pos.x - hole.cup.pos.x, b.pos.z - hole.cup.pos.z);
         const subSpeed = Math.hypot(b.vel.x, b.vel.z);
-        if (distToCup <= hole.cup.radius * 0.7 && subSpeed <= hole.cup.captureSpeed) {
+        if (isCapturedByCup(hole, b.pos, subSpeed)) {
           b.done = true;
           b.outcome = 'holed';
           b.endPos = { ...hole.cup.pos };

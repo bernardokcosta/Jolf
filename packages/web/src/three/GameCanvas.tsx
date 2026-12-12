@@ -119,7 +119,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.08;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.touchAction = 'none';
 
@@ -127,21 +127,33 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     scene.background = new THREE.Color(0x8ed0ff);
     scene.fog = new THREE.Fog(0xcbe8ff, 55, 145);
 
+    // Lightweight procedural studio/sky environment map (0 KB download, generated once!)
+    const envRT = buildStudioEnvMap(renderer);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.65;
+
     const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 400);
     camera.position.set(14, 16, 16);
     camera.lookAt(0, 0, 0);
 
-    const hemi = new THREE.HemisphereLight(0xd8f0ff, 0x4f7f44, 0.95);
+    const hemi = new THREE.HemisphereLight(0xd8f0ff, 0x4f7f44, 0.92);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff6e0, 1.9);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.022;
     scene.add(sun);
     scene.add(sun.target);
 
-    // Preview da trajetória de mira
+    // Soft shadow-free rim/fill light so shaded sides of balls & hats keep crisp depth
+    const fillLight = new THREE.DirectionalLight(0xb8dcff, 0.45);
+    fillLight.position.set(-18, 12, -16);
+    scene.add(fillLight);
+
+    const softDotTex = buildSoftCircleTexture();
+
+    // Preview da trajetória de mira (bolinhas suaves com brilho, sem quadrados!)
     const previewGeo = new THREE.BufferGeometry();
     previewGeo.setAttribute(
       'position',
@@ -149,10 +161,13 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     );
     const previewMat = new THREE.PointsMaterial({
       color: 0xffffff,
-      size: 0.32,
+      map: softDotTex ?? undefined,
+      size: 0.42,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
+      alphaTest: 0.04,
       depthTest: true,
+      depthWrite: false,
     });
     const preview = new THREE.Points(previewGeo, previewMat);
     preview.visible = false;
@@ -161,7 +176,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
     // Anel compacto ao redor da bola ativa durante a mira (nunca atravessa paredes!)
     const aimRing = new THREE.Mesh(
-      new THREE.RingGeometry(BALL_RADIUS + 0.03, BALL_RADIUS + 0.11, 32),
+      new THREE.RingGeometry(BALL_RADIUS + 0.03, BALL_RADIUS + 0.11, 36),
       new THREE.MeshBasicMaterial({
         color: 0xffe066,
         transparent: true,
@@ -174,7 +189,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     aimRing.visible = false;
     scene.add(aimRing);
 
-    // Rastro suave e colorido da bola em movimento (suporta rastros personalizados!)
+    // Rastro suave e colorido da bola em movimento (partículas circulares luminosas!)
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute(
       'position',
@@ -187,10 +202,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const trail = new THREE.Points(
       trailGeo,
       new THREE.PointsMaterial({
-        size: 0.3,
+        size: 0.42,
+        map: softDotTex ?? undefined,
         vertexColors: true,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
+        alphaTest: 0.04,
         depthWrite: false,
       }),
     );
@@ -255,10 +272,13 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const configureLighting = (course: CourseScene, hole: Hole) => {
       const p = course.palette;
       scene.background = new THREE.Color(p.skyBottom);
+      scene.environmentIntensity = p.isNight ? 0.45 : 0.7;
       hemi.color.setHex(p.hemiSky);
       hemi.groundColor.setHex(p.hemiGround);
       sun.color.setHex(p.sunColor);
       sun.intensity = p.sunIntensity;
+      fillLight.color.setHex(p.isNight ? 0x60a5fa : p.hemiSky);
+      fillLight.intensity = p.isNight ? 0.55 : 0.42;
 
       const cx = (hole.bounds.minX + hole.bounds.maxX) / 2;
       const cz = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
@@ -452,7 +472,31 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         }
         // Pano da bandeira ondula suavemente em torno do mastro (mastro NÃO gira nem orbita!).
         if (course.flagCloth) {
-          course.flagCloth.rotation.y = Math.sin(t * 3.4) * 0.24 + Math.sin(t * 7.1) * 0.06;
+          course.flagCloth.rotation.y = Math.sin(t * 3.1) * 0.16;
+          const posAttr = course.flagCloth.geometry.attributes.position as THREE.BufferAttribute | undefined;
+          const baseZ = course.flagCloth.userData.basePositions as Float32Array | undefined;
+          if (posAttr && baseZ) {
+            for (let i = 0; i < posAttr.count; i++) {
+              const x = baseZ[i * 3]!;
+              const wave = Math.sin(x * 5.2 - t * 6.5) * 0.095 * Math.min(1, x / 0.85);
+              posAttr.setZ(i, baseZ[i * 3 + 2]! + wave);
+            }
+            posAttr.needsUpdate = true;
+            course.flagCloth.geometry.computeVertexNormals();
+          }
+        }
+        // Marcos animados no cenário (pás de moinho e cristais flutuantes)
+        if (course.windmillSails) {
+          for (const sails of course.windmillSails) {
+            sails.rotation.z = -t * 0.85;
+          }
+        }
+        if (course.floatingPylons) {
+          course.floatingPylons.forEach((pylon, idx) => {
+            pylon.rotation.y = t * 0.7 + idx;
+            const baseY = (pylon.userData.baseY as number | undefined) ?? pylon.position.y;
+            pylon.position.y = baseY + Math.sin(t * 2.1 + idx * 1.4) * 0.14;
+          });
         }
         for (const ws of course.windStreaks) {
           const spanX = ws.rect.maxX - ws.rect.minX;
@@ -678,6 +722,20 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             hat.position.set(px, py + BALL_RADIUS * 0.88, pz);
             const prop = hat.userData.propeller as THREE.Group | undefined;
             if (prop) prop.rotation.y = t * 14;
+            const haloSp = hat.userData.haloSparkles as THREE.Group | undefined;
+            if (haloSp) {
+              haloSp.rotation.y = t * 1.8;
+              haloSp.position.y = 0.23 + Math.sin(t * 3.4) * 0.025;
+            }
+            const flame = hat.userData.flameGroup as THREE.Group | undefined;
+            if (flame) {
+              flame.scale.set(
+                1 + Math.sin(t * 13) * 0.055,
+                1 + Math.sin(t * 17 + 1.2) * 0.09,
+                1 + Math.cos(t * 14) * 0.055,
+              );
+              flame.rotation.y = Math.sin(t * 5.5) * 0.12;
+            }
           }
           if (label) {
             // Etiqueta discreta acima da bola; some na sua bola enquanto você mira para nunca atrapalhar!
@@ -994,6 +1052,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       disposeScene(state);
+      softDotTex?.dispose();
+      envRT.dispose();
       renderer.dispose();
       mount.removeChild(renderer.domElement);
       threeRef.current = null;
@@ -1075,7 +1135,6 @@ function disposeScene(state: {
   for (const mesh of state.balls.values()) {
     state.scene.remove(mesh);
     mesh.geometry.dispose();
-    (mesh.material as THREE.Material).dispose();
   }
   state.balls.clear();
   for (const sh of state.ballShadows.values()) {
@@ -1182,20 +1241,23 @@ function ensureBall(
   let shadow = state.ballShadows.get(userId);
   if (!ball || !shadow) {
     ball = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS, 26, 20),
+      new THREE.SphereGeometry(BALL_RADIUS, 36, 28),
       getBallSkinMaterial(skin, seatColor),
     );
     ball.userData.skinKey = skinKey;
     ball.castShadow = true;
+    ball.receiveShadow = true;
     state.scene.add(ball);
     state.balls.set(userId, ball);
 
+    const contactTex = getContactShadowTexture();
     shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(BALL_RADIUS * 1.15, 18),
+      new THREE.PlaneGeometry(BALL_RADIUS * 2.8, BALL_RADIUS * 2.8),
       new THREE.MeshBasicMaterial({
+        map: contactTex ?? undefined,
         color: 0x000000,
         transparent: true,
-        opacity: 0.28,
+        opacity: contactTex ? 0.52 : 0.28,
         depthWrite: false,
       }),
     );
@@ -1345,4 +1407,94 @@ function updatePreview(
   mat.color.copy(c);
   state.preview.visible = drawn > 0;
   state.previewVisible = drawn > 0;
+}
+
+/**
+ * Generates a lightweight studio/sky PMREM environment map once on startup (0 KB download)
+ * so metallic/glossy balls, hats, bumpers, water, and ice reflect crisp highlights.
+ */
+function buildStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envScene = new THREE.Scene();
+
+  // Sky-to-ground ambient dome
+  const skyMat = new THREE.MeshBasicMaterial({ color: 0xbfe4ff, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12), skyMat));
+
+  // Warm key overhead panel
+  const keyPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff8e6, side: THREE.DoubleSide }),
+  );
+  keyPanel.position.set(8, 12, 6);
+  keyPanel.lookAt(0, 0, 0);
+  envScene.add(keyPanel);
+
+  // Cool side fill panel
+  const fillPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 10),
+    new THREE.MeshBasicMaterial({ color: 0x8fd3ff, side: THREE.DoubleSide }),
+  );
+  fillPanel.position.set(-12, 5, -8);
+  fillPanel.lookAt(0, 0, 0);
+  envScene.add(fillPanel);
+
+  // Soft green/earth ground bounce
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(36, 36),
+    new THREE.MeshBasicMaterial({ color: 0x4b7a48, side: THREE.DoubleSide }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -8;
+  envScene.add(ground);
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  envScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      (obj.material as THREE.Material).dispose();
+    }
+  });
+  pmrem.dispose();
+  return rt;
+}
+
+function buildSoftCircleTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.88)');
+  g.addColorStop(0.82, 'rgba(255,255,255,0.28)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+function getContactShadowTexture(): THREE.CanvasTexture | null {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+  g.addColorStop(0, 'rgba(0,0,0,0.85)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.45)');
+  g.addColorStop(0.8, 'rgba(0,0,0,0.12)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  cachedContactShadowTex = new THREE.CanvasTexture(c);
+  cachedContactShadowTex.needsUpdate = true;
+  return cachedContactShadowTex;
 }

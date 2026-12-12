@@ -276,36 +276,50 @@ export interface CourseScene {
   flagGroup: THREE.Group | null;
   /** Malha do pano da bandeira (ondula em torno do mastro). */
   flagCloth: THREE.Mesh | null;
+  /** Pás dos moinhos decorativos (giram lentamente). */
+  windmillSails: THREE.Group[];
+  /** Pilones/cristais flutuantes decorativos (giram e flutuam). */
+  floatingPylons: THREE.Object3D[];
 }
 
 function buildBoostTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#082032';
-  ctx.fillRect(0, 0, 128, 128);
-  // Bordas neon
+  const bg = ctx.createLinearGradient(0, 0, 0, 256);
+  bg.addColorStop(0, '#041221');
+  bg.addColorStop(0.5, '#0a2740');
+  bg.addColorStop(1, '#041221');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+  // Subtle tech scanlines
+  ctx.fillStyle = 'rgba(0, 245, 212, 0.06)';
+  for (let y = 16; y < 240; y += 16) ctx.fillRect(0, y, 256, 3);
+  // Bordas neon com brilho
   ctx.fillStyle = '#00f5d4';
-  ctx.fillRect(0, 0, 128, 8);
-  ctx.fillRect(0, 120, 128, 8);
-  // Dois chevrons brilhantes apontando para +X
-  ctx.strokeStyle = '#00f5d4';
-  ctx.lineWidth = 14;
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillRect(0, 242, 256, 14);
+  // Dois chevrons brilhantes com camada de glow apontando para +X
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  for (const ox of [24, 84]) {
-    ctx.beginPath();
-    ctx.moveTo(ox, 28);
-    ctx.lineTo(ox + 28, 64);
-    ctx.lineTo(ox, 100);
-    ctx.stroke();
+  for (const [col, w] of [['rgba(0, 245, 212, 0.35)', 34], ['#00f5d4', 20], ['#e0fffa', 8]] as const) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    for (const ox of [44, 162]) {
+      ctx.beginPath();
+      ctx.moveTo(ox, 54);
+      ctx.lineTo(ox + 54, 128);
+      ctx.lineTo(ox, 202);
+      ctx.stroke();
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -313,89 +327,116 @@ function buildBoostTexture(): THREE.CanvasTexture | null {
 function buildPortalTexture(hexColor: number): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
   const col = new THREE.Color(hexColor);
   const css = `#${col.getHexString()}`;
-  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  const grad = ctx.createRadialGradient(128, 128, 10, 128, 128, 124);
   grad.addColorStop(0, '#ffffff');
-  grad.addColorStop(0.35, css);
-  grad.addColorStop(0.85, 'rgba(10,16,32,0.85)');
+  grad.addColorStop(0.28, css);
+  grad.addColorStop(0.72, 'rgba(12,20,42,0.88)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
-  // Espiral de vórtice
-  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-  ctx.lineWidth = 4;
-  for (let arm = 0; arm < 3; arm++) {
-    ctx.beginPath();
-    const base = (arm * Math.PI * 2) / 3;
-    for (let t = 0; t < 24; t++) {
-      const a = base + t * 0.24;
-      const r = 6 + t * 2.1;
-      const x = 64 + Math.cos(a) * r;
-      const y = 64 + Math.sin(a) * r;
-      if (t === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+  ctx.fillRect(0, 0, 256, 256);
+  // Espiral de vórtice luminosa de 4 braços
+  ctx.lineCap = 'round';
+  for (const [colStr, w] of [['rgba(255,255,255,0.28)', 12], ['rgba(255,255,255,0.85)', 5]] as const) {
+    ctx.strokeStyle = colStr;
+    ctx.lineWidth = w;
+    for (let arm = 0; arm < 4; arm++) {
+      ctx.beginPath();
+      const base = (arm * Math.PI * 2) / 4;
+      for (let t = 0; t < 28; t++) {
+        const a = base + t * 0.22;
+        const r = 10 + t * 3.8;
+        const x = 128 + Math.cos(a) * r;
+        const y = 128 + Math.sin(a) * r;
+        if (t === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
 
+let cachedHazardTex: THREE.CanvasTexture | null = null;
 function buildHazardStripeTexture(): THREE.CanvasTexture | null {
+  if (cachedHazardTex) return cachedHazardTex;
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
+  c.width = 256;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 0, 128, 64);
+  ctx.fillRect(0, 0, 256, 128);
   ctx.fillStyle = '#18181b';
-  for (let x = -64; x < 192; x += 32) {
+  for (let x = -128; x < 384; x += 64) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + 16, 0);
-    ctx.lineTo(x - 16, 64);
-    ctx.lineTo(x - 32, 64);
+    ctx.lineTo(x + 32, 0);
+    ctx.lineTo(x - 32, 128);
+    ctx.lineTo(x - 64, 128);
     ctx.closePath();
     ctx.fill();
   }
+  // Subtle top/bottom bevel shading
+  const bev = ctx.createLinearGradient(0, 0, 0, 128);
+  bev.addColorStop(0, 'rgba(255,255,255,0.2)');
+  bev.addColorStop(0.15, 'rgba(255,255,255,0)');
+  bev.addColorStop(0.85, 'rgba(0,0,0,0)');
+  bev.addColorStop(1, 'rgba(0,0,0,0.28)');
+  ctx.fillStyle = bev;
+  ctx.fillRect(0, 0, 256, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
+  cachedHazardTex = tex;
   return tex;
 }
 
+let cachedBarrierTex: THREE.CanvasTexture | null = null;
 function buildBarrierStripeTexture(): THREE.CanvasTexture | null {
+  if (cachedBarrierTex) return cachedBarrierTex;
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
+  c.width = 256;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, 128, 64);
+  ctx.fillRect(0, 0, 256, 128);
   ctx.fillStyle = '#ef4444';
-  for (let x = -64; x < 192; x += 32) {
+  for (let x = -128; x < 384; x += 64) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + 16, 0);
-    ctx.lineTo(x - 16, 64);
-    ctx.lineTo(x - 32, 64);
+    ctx.lineTo(x + 32, 0);
+    ctx.lineTo(x - 32, 128);
+    ctx.lineTo(x - 64, 128);
     ctx.closePath();
     ctx.fill();
   }
+  const bev = ctx.createLinearGradient(0, 0, 0, 128);
+  bev.addColorStop(0, 'rgba(255,255,255,0.22)');
+  bev.addColorStop(0.18, 'rgba(255,255,255,0)');
+  bev.addColorStop(0.82, 'rgba(0,0,0,0)');
+  bev.addColorStop(1, 'rgba(0,0,0,0.24)');
+  ctx.fillStyle = bev;
+  ctx.fillRect(0, 0, 256, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
+  cachedBarrierTex = tex;
   return tex;
 }
 
@@ -578,9 +619,10 @@ function buildCloud(palette: ThemePalette, scale: number): THREE.Group {
   return g;
 }
 
-/** Cria uma cúpula de céu com gradiente vertical suave (topo -> horizonte). */
-function buildSkyDome(palette: ThemePalette): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(190, 24, 16);
+/** Cria uma cúpula de céu com gradiente vertical suave + disco solar/lunar + estrelas à noite. */
+function buildSkyDome(palette: ThemePalette): THREE.Group {
+  const skyGroup = new THREE.Group();
+  const geo = new THREE.SphereGeometry(190, 28, 18);
   const pos = geo.attributes.position!;
   const colors = new Float32Array(pos.count * 3);
   const top = new THREE.Color(palette.skyTop);
@@ -601,7 +643,54 @@ function buildSkyDome(palette: ThemePalette): THREE.Mesh {
     depthWrite: false,
     fog: false,
   });
-  return new THREE.Mesh(geo, mat);
+  skyGroup.add(new THREE.Mesh(geo, mat));
+
+  // Disco solar ou lunar estilizado na direção da luz principal
+  const orb = new THREE.Mesh(
+    new THREE.SphereGeometry(palette.isNight ? 6.5 : 8.5, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: palette.isNight ? 0xe0f2fe : palette.sunColor,
+      fog: false,
+    }),
+  );
+  orb.position.set(78, 86, 54);
+  skyGroup.add(orb);
+
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(palette.isNight ? 11 : 15, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: palette.isNight ? 0x93c5fd : palette.sunColor,
+      transparent: true,
+      opacity: palette.isNight ? 0.16 : 0.22,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  halo.position.copy(orb.position);
+  skyGroup.add(halo);
+
+  // Estrelas leves no céu noturno
+  if (palette.isNight) {
+    const starCount = 140;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const phi = Math.acos(0.18 + ((i * 73) % 100) / 125);
+      const theta = ((i * 137.508) % 360) * (Math.PI / 180);
+      const r = 175;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xe0f2fe, size: 1.8, fog: false, depthWrite: false }),
+    );
+    skyGroup.add(stars);
+  }
+
+  return skyGroup;
 }
 
 export function buildCourse(hole: Hole): CourseScene {
@@ -615,6 +704,8 @@ export function buildCourse(hole: Hole): CourseScene {
   const boostTextures: THREE.Texture[] = [];
   const waterTextures: THREE.Texture[] = [];
   const windStreaks: CourseScene['windStreaks'] = [];
+  const windmillSails: THREE.Group[] = [];
+  const floatingPylons: THREE.Object3D[] = [];
   let flagGroup: THREE.Group | null = null;
   let flagCloth: THREE.Mesh | null = null;
 
@@ -701,11 +792,13 @@ export function buildCourse(hole: Hole): CourseScene {
     if (basinCells.length > 0) {
       const lakeTex = loadTex('textures/water_tile.webp', 1, 1);
       waterTextures.push(lakeTex);
-      const waterMat = stdMat({
+      const waterMat = new THREE.MeshPhysicalMaterial({
         map: lakeTex,
         color: palette.waterTint,
-        roughness: 0.2,
+        roughness: 0.14,
         metalness: 0.12,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.1,
         transparent: true,
         opacity: 0.88,
       });
@@ -743,14 +836,24 @@ export function buildCourse(hole: Hole): CourseScene {
     const texPath = SURFACE_TEXTURE[zone.surface] ?? 'textures/grass_tile.webp';
     const tex = loadTex(texPath, Math.max(1, zw / 3.5), Math.max(1, zd / 3.5));
     if (zone.surface === 'water') waterTextures.push(tex);
+    const isGlossySurface = zone.surface === 'ice' || zone.surface === 'water';
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(zw, zd),
-      stdMat({
-        map: tex,
-        color: zone.surface === 'water' ? palette.waterTint : 0xffffff,
-        roughness: zone.surface === 'ice' ? 0.2 : zone.surface === 'water' ? 0.18 : 0.95,
-        metalness: zone.surface === 'ice' || zone.surface === 'water' ? 0.12 : 0,
-      }),
+      isGlossySurface
+        ? new THREE.MeshPhysicalMaterial({
+            map: tex,
+            color: zone.surface === 'water' ? palette.waterTint : 0xffffff,
+            roughness: zone.surface === 'ice' ? 0.14 : 0.12,
+            metalness: 0.12,
+            clearcoat: 0.85,
+            clearcoatRoughness: zone.surface === 'ice' ? 0.12 : 0.08,
+          })
+        : stdMat({
+            map: tex,
+            color: 0xffffff,
+            roughness: 0.94,
+            metalness: 0,
+          }),
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(zcx, zy + (zone.surface === 'water' ? 0.028 : 0.022), zcz);
@@ -882,23 +985,63 @@ export function buildCourse(hole: Hole): CourseScene {
     // Postes 0.04u mais altos que a tampa evitam qualquer Z-fighting nas quinas.
     const postH = postInfo.maxY - postInfo.minY + 0.14;
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, postH, 10),
+      new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, postH, 14),
       capMat,
     );
     post.position.set(postInfo.x, postInfo.minY + postH / 2, postInfo.z);
     post.castShadow = true;
     post.receiveShadow = true;
     group.add(post);
+
+    // Tampa arredondada suave no topo de cada poste de quina
+    const finialCap = new THREE.Mesh(
+      new THREE.SphereGeometry(WALL_T * 0.63, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+      capMat,
+    );
+    finialCap.scale.y = 0.55;
+    finialCap.position.set(postInfo.x, postInfo.minY + postH, postInfo.z);
+    group.add(finialCap);
   }
 
-  // Bumpers.
+  // Bumpers estilizados com anel metálico, colar luminoso e cúpula brilhante.
+  const bumperChromeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.88,
+    roughness: 0.18,
+    clearcoat: 0.5,
+  });
+  const bumperRingMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: palette.isNight ? 0.9 : 0.35,
+    roughness: 0.2,
+    metalness: 0.3,
+  });
   for (const bumper of hole.bumpers) {
     const y = heightAt(hole, bumper.pos.x, bumper.pos.z);
+    // Anel cromado na base
+    const baseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(bumper.radius * 1.05, 0.055, 10, 28),
+      bumperChromeMat,
+    );
+    baseRing.rotation.x = Math.PI / 2;
+    baseRing.position.set(bumper.pos.x, y + 0.055, bumper.pos.z);
+    group.add(baseRing);
+
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
       [
-        stdMat({ map: loadTex('textures/bumper_texture.webp', 2, 1), roughness: 0.35 }),
-        stdMat({ color: 0xff4757, roughness: 0.35, emissive: palette.isNight ? 0x440810 : 0x000000 }),
+        new THREE.MeshPhysicalMaterial({
+          map: loadTex('textures/bumper_texture.webp', 2, 1),
+          roughness: 0.25,
+          clearcoat: 0.65,
+        }),
+        new THREE.MeshPhysicalMaterial({
+          color: 0xff4757,
+          roughness: 0.22,
+          clearcoat: 0.8,
+          emissive: palette.isNight ? 0x550814 : 0x000000,
+        }),
         stdMat({ color: 0xff4757, roughness: 0.4 }),
       ],
     );
@@ -906,12 +1049,26 @@ export function buildCourse(hole: Hole): CourseScene {
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
-    const knob = new THREE.Mesh(
-      new THREE.SphereGeometry(bumper.radius * 0.52, 20, 14),
-      stdMat({ color: 0xfff7f7, roughness: 0.25 }),
+
+    const topCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(bumper.radius * 0.96, 0.045, 10, 28),
+      bumperRingMat,
     );
-    knob.scale.y = 0.5;
-    knob.position.set(bumper.pos.x, y + 0.78, bumper.pos.z);
+    topCollar.rotation.x = Math.PI / 2;
+    topCollar.position.set(bumper.pos.x, y + 0.75, bumper.pos.z);
+    group.add(topCollar);
+
+    const knob = new THREE.Mesh(
+      new THREE.SphereGeometry(bumper.radius * 0.54, 22, 14),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        roughness: 0.14,
+        metalness: 0.08,
+        clearcoat: 1.0,
+      }),
+    );
+    knob.scale.y = 0.52;
+    knob.position.set(bumper.pos.x, y + 0.77, bumper.pos.z);
     knob.castShadow = true;
     group.add(knob);
   }
@@ -1343,14 +1500,18 @@ export function buildCourse(hole: Hole): CourseScene {
     finial.position.set(0, 2.58, 0);
     flagGroup.add(finial);
 
-    const flagGeo = new THREE.BufferGeometry();
-    flagGeo.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(
-        [0, 0, 0, 1.15, -0.22, 0, 0, -0.52, 0],
-        3,
-      ),
-    );
+    // Bandeira subdividida em formato de flâmula para ondular suavemente no vento!
+    const segsX = 8;
+    const segsY = 2;
+    const flagGeo = new THREE.PlaneGeometry(1.18, 0.54, segsX, segsY);
+    const fp = flagGeo.attributes.position!;
+    for (let i = 0; i < fp.count; i++) {
+      // Shift X from [-0.59, 0.59] to [0, 1.18] and taper Y smoothly toward tip
+      const x = fp.getX(i) + 0.59;
+      const u = x / 1.18;
+      const y = fp.getY(i) * (1 - u * 0.88) - 0.26;
+      fp.setXYZ(i, x, y, 0);
+    }
     flagGeo.computeVertexNormals();
     flagCloth = new THREE.Mesh(
       flagGeo,
@@ -1358,10 +1519,11 @@ export function buildCourse(hole: Hole): CourseScene {
         color: palette.flagColor,
         emissive: palette.isNight ? 0x330816 : 0x000000,
         side: THREE.DoubleSide,
-        roughness: 0.55,
+        roughness: 0.48,
       }),
     );
-    flagCloth.position.set(0, 2.5, 0);
+    flagCloth.userData.basePositions = new Float32Array(fp.array as Float32Array);
+    flagCloth.position.set(0, 2.52, 0);
     flagCloth.castShadow = true;
     flagGroup.add(flagCloth);
     group.add(flagGroup);
@@ -1478,14 +1640,16 @@ export function buildCourse(hole: Hole): CourseScene {
         candy.castShadow = true;
         landmark.add(candy);
       } else if (theme === 'night') {
-        // Pilone cyberpunk neon flutuante
+        // Pilone cyberpunk neon flutuante animado
         const pylon = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.65 * s, 0),
-          stdMat({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.85, roughness: 0.2 }),
+          stdMat({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.85, roughness: 0.18, metalness: 0.35 }),
         );
         pylon.scale.set(0.75, 1.8, 0.75);
-        pylon.position.y = 1.4 * s;
+        pylon.position.y = 1.45 * s;
+        pylon.userData.baseY = 1.45 * s;
         landmark.add(pylon);
+        floatingPylons.push(pylon);
       } else if (theme === 'sunset') {
         // Totem com lanterna quente brilhante
         const post = new THREE.Mesh(
@@ -1527,6 +1691,7 @@ export function buildCourse(hole: Hole): CourseScene {
           sails.add(sail);
         }
         landmark.add(sails);
+        windmillSails.push(sails);
       }
       landmark.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(landmark);
@@ -1574,5 +1739,7 @@ export function buildCourse(hole: Hole): CourseScene {
     windStreaks,
     flagGroup,
     flagCloth,
+    windmillSails,
+    floatingPylons,
   };
 }

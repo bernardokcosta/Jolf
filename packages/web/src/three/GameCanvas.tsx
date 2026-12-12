@@ -1,7 +1,10 @@
 import {
   BALL_RADIUS,
+  buildBlueprintHole,
+  COURSES_100,
   generateHole,
   heightAt,
+  movingWallSegment,
   simulateShot,
   type Hole,
   type JulfShotEvent,
@@ -13,6 +16,7 @@ import { useEffect, useRef } from 'react';
 import { useJulfStore } from '../stores/julfStore';
 import { playSfx } from '../stores/julfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
+import { getBallSkinMaterial, normalizeSkinId } from './ballSkins';
 
 /**
  * Cena 3D do buraco + mira + animação fluida sem teleporte + câmera dinâmica.
@@ -53,7 +57,7 @@ interface Burst {
   toScale: number;
 }
 
-export function GameCanvas() {
+export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const threeRef = useRef<{
@@ -360,7 +364,31 @@ export function GameCanvas() {
       }
 
       // 2. Reconstrói o campo quando não há animação nem fila pendente.
-      if (
+      if (previewCourseId && previewCourseId >= 1 && previewCourseId <= COURSES_100.length) {
+        const previewKey = `preview:${previewCourseId}`;
+        if (state.course?.key !== previewKey) {
+          if (state.course) {
+            scene.remove(state.course.group);
+            disposeGroup(state.course.group);
+          }
+          const bp = COURSES_100[previewCourseId - 1]!;
+          const hole = buildBlueprintHole(bp).hole;
+          const built = buildCourse(hole);
+          scene.add(built.group);
+          configureLighting(built, hole);
+          state.flagBaseY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
+          state.course = {
+            ...built,
+            hole,
+            key: previewKey,
+            holeIndex: previewCourseId,
+            builtAt: performance.now(),
+          };
+          state.camYaw = -0.62;
+          state.camZoom = 0.92;
+          state.camInitialized = true;
+        }
+      } else if (
         desiredKey &&
         snap &&
         !state.anim &&
@@ -406,6 +434,22 @@ export function GameCanvas() {
         for (const sw of course.sweepers) {
           const angle = sw.sweeper.angle0 + sw.sweeper.angularSpeed * state.sweeperClock;
           sw.group.rotation.y = -angle;
+        }
+        // Portões deslizantes sincronizados com o mesmo relógio contínuo da física!
+        for (const mw of course.movingWalls) {
+          const seg = movingWallSegment(mw.wall, state.sweeperClock);
+          const mx = (seg.a.x + seg.b.x) / 2;
+          const mz = (seg.a.z + seg.b.z) / 2;
+          mw.mesh.position.set(mx, heightAt(course.hole, mx, mz), mz);
+          mw.mesh.rotation.y = -mw.wall.angle;
+        }
+        // Vórtices dos portais giram suavemente
+        for (const disc of course.portalDiscs) {
+          disc.rotation.z = t * 2.2;
+        }
+        // Chevrons das faixas turbo deslizam continuamente
+        for (const bTex of course.boostTextures) {
+          bTex.offset.x = -((t * 1.45) % 1);
         }
       }
 
@@ -523,7 +567,7 @@ export function GameCanvas() {
         const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
 
         snap.players.forEach((player, seat) => {
-          const { ball, shadow } = ensureBall(state, player.userId, seat);
+          const { ball, shadow } = ensureBall(state, player.userId, seat, player.skin);
           const pushedPos = otherAnimPos.get(player.userId) ?? null;
           const isAnimating =
             (animUser === player.userId && animPos !== null) || pushedPos !== null;
@@ -621,10 +665,10 @@ export function GameCanvas() {
         let desiredDist: number;
         let desiredEl: number;
 
-        if (cameraMode === 'overview') {
+        if (cameraMode === 'overview' || Boolean(previewCourseId)) {
           desiredTarget.set(cx, 0, cz);
-          desiredDist = (Math.max(bw, bd) * 1.25 + 6) * state.camZoom;
-          desiredEl = 0.98;
+          desiredDist = (Math.max(bw, bd) * 1.48 + 7) * state.camZoom;
+          desiredEl = 0.96;
         } else if (introAge < 1.0 && !state.anim && !state.dragging) {
           // Pan inicial rápido do buraco de volta pro tee (mostra onde está o objetivo!)
           const k = Math.min(1, introAge / 1.0);
@@ -953,23 +997,25 @@ function ensureBall(
   },
   userId: string,
   seat: number,
+  skin?: string,
 ): { ball: THREE.Mesh; shadow: THREE.Mesh } {
+  const seatColor = SEAT_COLORS[seat % SEAT_COLORS.length]!;
+  const skinKey = `${normalizeSkinId(skin)}:${seatColor}`;
   const existing = state.balls.get(userId);
   const existingShadow = state.ballShadows.get(userId);
-  if (existing && existingShadow) return { ball: existing, shadow: existingShadow };
+  if (existing && existingShadow) {
+    if (existing.userData.skinKey !== skinKey) {
+      existing.material = getBallSkinMaterial(skin, seatColor);
+      existing.userData.skinKey = skinKey;
+    }
+    return { ball: existing, shadow: existingShadow };
+  }
 
-  const tex = ballTexture();
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_RADIUS, 26, 20),
-    new THREE.MeshStandardMaterial({
-      map: tex,
-      bumpMap: tex,
-      bumpScale: 0.35,
-      color: SEAT_COLORS[seat % SEAT_COLORS.length],
-      roughness: 0.32,
-      metalness: 0.05,
-    }),
+    getBallSkinMaterial(skin, seatColor),
   );
+  ball.userData.skinKey = skinKey;
   ball.castShadow = true;
   state.scene.add(ball);
   state.balls.set(userId, ball);
@@ -988,15 +1034,6 @@ function ensureBall(
   state.ballShadows.set(userId, shadow);
 
   return { ball, shadow };
-}
-
-let cachedBallTex: THREE.Texture | null = null;
-function ballTexture(): THREE.Texture {
-  if (!cachedBallTex) {
-    cachedBallTex = new THREE.TextureLoader().load('./assets/textures/ball_texture.webp');
-    cachedBallTex.colorSpace = THREE.SRGBColorSpace;
-  }
-  return cachedBallTex;
 }
 
 const burstTexCache = new Map<string, THREE.Texture>();

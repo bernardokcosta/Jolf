@@ -65,6 +65,38 @@ export interface Sweeper {
   angularSpeed: number;
 }
 
+/** Faixa turbo: acelera a bola rapidamente na direção indicada. */
+export interface BoostPad {
+  rect: Rect;
+  /** Direção do turbo, normalizada. */
+  dir: Vec2;
+  /** Velocidade alvo do turbo (u/s). */
+  speed: number;
+}
+
+/** Par de portais bidirecionais (entrou em A, sai em B mantendo a velocidade). */
+export interface PortalPair {
+  a: Point2;
+  b: Point2;
+  radius: number;
+  /** Cor identificadora (hex) para diferenciar múltiplos pares. */
+  color?: number;
+}
+
+/** Portão / bloco deslizante que oscila senoidalmente no relógio contínuo do buraco. */
+export interface MovingWall {
+  center: Point2;
+  halfLength: number;
+  /** Orientação da barra (rad). */
+  angle: number;
+  /** Vetor de amplitude máxima do movimento a partir do centro. */
+  axis: Vec2;
+  /** Frequência angular (rad/s). */
+  speed: number;
+  /** Fase inicial (rad). */
+  phase: number;
+}
+
 export interface Cup {
   pos: Point2;
   radius: number;
@@ -101,6 +133,9 @@ export interface Hole {
   surfaces: SurfaceZone[];
   heights: HeightPatch[];
   sweepers: Sweeper[];
+  boosts?: BoostPad[];
+  portals?: PortalPair[];
+  movingWalls?: MovingWall[];
 }
 
 export function rectContains(rect: Rect, p: Point2): boolean {

@@ -54,6 +54,11 @@ export function parseCommandBody(body: JulfCommandBody): JulfCommand {
         revision,
         botId: String(body.botId ?? ''),
       };
+    case 'setSkin':
+      return {
+        type: 'setSkin',
+        skin: String(body.skin ?? 'classic').slice(0, 24),
+      };
     case 'shoot':
       return {
         type: 'shoot',

@@ -57,6 +57,7 @@ export interface TranslationStrings {
   sfx: string;
   ranking: string;
   rankingEmpty: string;
+  skins: string;
   close: string;
   error_not_member: string;
   error_voice: string;
@@ -125,6 +126,7 @@ const EN: TranslationStrings = {
   sfx: 'Sound effects',
   ranking: 'Ranking',
   rankingEmpty: 'No ranked matches yet.',
+  skins: 'Ball Skins',
   close: 'Close',
   error_not_member: 'You joined as a spectator. Use “Join” on the room.',
   error_voice: 'Join the voice channel to play.',
@@ -193,6 +195,7 @@ const PT: TranslationStrings = {
   sfx: 'Efeitos sonoros',
   ranking: 'Ranking',
   rankingEmpty: 'Nenhuma partida ranqueada ainda.',
+  skins: 'Skins da Bola',
   close: 'Fechar',
   error_not_member: 'Você entrou como espectador. Use “Entrar” na sala.',
   error_voice: 'Entre no canal de voz para jogar.',

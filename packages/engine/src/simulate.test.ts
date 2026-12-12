@@ -258,4 +258,39 @@ describe('simulateShot', () => {
     // A bola que bateu perde momento ao colidir de frente com a bola parada.
     expect(res.endPos.x).toBeLessThan(amigo.endPos.x);
   });
+
+  it('boost pad acelera a bola na direção configurada', () => {
+    const plain = baseHole();
+    const boosted: Hole = baseHole({
+      boosts: [{ rect: { minX: 2.5, maxX: 5.5, minZ: 3.5, maxZ: 8.5 }, dir: { x: 1, z: 0 }, speed: 16 }],
+    });
+    const rPlain = simulateShot(plain, { x: 1.5, z: 6 }, 0, 0.25);
+    const rBoost = simulateShot(boosted, { x: 1.5, z: 6 }, 0, 0.25);
+    expect(rBoost.endPos.x).toBeGreaterThan(rPlain.endPos.x + 2);
+  });
+
+  it('portal teleporta a bola de A para B mantendo o momento', () => {
+    const hole: Hole = baseHole({
+      portals: [{ a: { x: 4, z: 6 }, b: { x: 14, z: 6 }, radius: 0.7, color: 0x00e5ff }],
+    });
+    const res = simulateShot(hole, { x: 1.5, z: 6 }, 0, 0.4);
+    expect(res.endPos.x).toBeGreaterThan(14.5);
+  });
+
+  it('movingWall bloqueia e rebate a bola em sua posição atual no clock', () => {
+    const hole: Hole = baseHole({
+      movingWalls: [
+        {
+          center: { x: 6, z: 6 },
+          halfLength: 2.0,
+          angle: Math.PI / 2,
+          axis: { x: 0, z: 0 },
+          speed: 1,
+          phase: 0,
+        },
+      ],
+    });
+    const res = simulateShot(hole, { x: 2, z: 6 }, 0, 0.7);
+    expect(res.endPos.x).toBeLessThan(6);
+  });
 });

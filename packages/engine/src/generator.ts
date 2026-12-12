@@ -19,7 +19,17 @@ import type { Point2 } from './types.js';
 
 export const CELL = COURSE_CELL;
 
-export type TrapKind = 'sand' | 'ice' | 'water' | 'fan' | 'bumper' | 'ramp' | 'sweeper';
+export type TrapKind =
+  | 'sand'
+  | 'ice'
+  | 'water'
+  | 'fan'
+  | 'bumper'
+  | 'ramp'
+  | 'sweeper'
+  | 'boost'
+  | 'portal'
+  | 'movingWall';
 
 export const HOLE_THEMES: readonly HoleTheme[] = [
   'meadow',
@@ -119,6 +129,23 @@ export function validateHolePath(hole: Hole): boolean {
   blocked[start] = 0;
   blocked[goal] = 0;
 
+  // Conexões de portais no grafo BFS (permite fases com ilhas desconectadas por portal!).
+  const portalEdges = new Map<number, number[]>();
+  if (hole.portals) {
+    for (const p of hole.portals) {
+      const ia = toIdx(p.a);
+      const ib = toIdx(p.b);
+      blocked[ia] = 0;
+      blocked[ib] = 0;
+      const listA = portalEdges.get(ia) ?? [];
+      listA.push(ib);
+      portalEdges.set(ia, listA);
+      const listB = portalEdges.get(ib) ?? [];
+      listB.push(ia);
+      portalEdges.set(ib, listB);
+    }
+  }
+
   const seen = new Uint8Array(cols * rows);
   const queue: number[] = [start];
   seen[start] = 1;
@@ -136,6 +163,15 @@ export function validateHolePath(hole: Hole): boolean {
       if (seen[n] || blocked[n]) continue;
       seen[n] = 1;
       queue.push(n);
+    }
+    const warps = portalEdges.get(cur);
+    if (warps) {
+      for (const target of warps) {
+        if (!seen[target]) {
+          seen[target] = 1;
+          queue.push(target);
+        }
+      }
     }
   }
   return false;

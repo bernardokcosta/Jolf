@@ -31,6 +31,7 @@ const COMMAND_TYPES = new Set([
   'rematch',
   'addBot',
   'removeBot',
+  'setSkin',
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -75,6 +76,13 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
         throw new JulfError('invalid_body', 400);
       }
       return { type: 'removeBot', revision: parseRevision(body), botId };
+    }
+    case 'setSkin': {
+      const skin = body.skin;
+      if (typeof skin !== 'string' || !skin.trim()) {
+        throw new JulfError('invalid_body', 400);
+      }
+      return { type: 'setSkin', skin: skin.trim().slice(0, 24) };
     }
     case 'shoot': {
       const angleRad = body.angleRad;

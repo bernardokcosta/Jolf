@@ -40,6 +40,8 @@ export type JulfPhase = 'lobby' | 'playing' | 'finished';
 export interface JulfPlayer {
   userId: string;
   name: string;
+  /** Skin visual escolhida para a bola (ex.: 'classic', 'soccer', 'gold', 'galaxy'). */
+  skin?: string;
   /** Jogador controlado por IA (bot). */
   isBot?: boolean;
   /** Saiu no meio da partida (continua no placar, sem turnos). */
@@ -114,7 +116,8 @@ export type JulfCommand =
   | { type: 'finishMatch'; revision: number }
   | { type: 'rematch'; revision: number }
   | { type: 'addBot'; revision: number; name?: string }
-  | { type: 'removeBot'; revision: number; botId: string };
+  | { type: 'removeBot'; revision: number; botId: string }
+  | { type: 'setSkin'; skin: string };
 
 export interface JulfMatchDeps {
   now: () => number;
@@ -208,10 +211,11 @@ export class JulfMatch {
     this.players.set(hostPlayer.userId, this.freshPlayer(hostPlayer));
   }
 
-  private freshPlayer(person: JulfPerson, isBot = false): JulfPlayer {
+  private freshPlayer(person: JulfPerson, isBot = false, skin?: string): JulfPlayer {
     return {
       userId: person.userId,
       name: person.name,
+      ...(skin ? { skin } : {}),
       ...(isBot ? { isBot: true } : {}),
       left: false,
       ball: { x: 0, z: 0 },
@@ -331,6 +335,8 @@ export class JulfMatch {
       case 'removeBot':
         this.assertRevision(cmd.revision);
         return this.removeBot(person, cmd.botId);
+      case 'setSkin':
+        return this.setSkin(person, cmd.skin);
     }
   }
 
@@ -402,8 +408,19 @@ export class JulfMatch {
     const botId = `bot-${seq}`;
     const rosterEntry = BOT_ROSTER[(seq - 1) % BOT_ROSTER.length]!;
     const name = customName?.trim().slice(0, 24) || rosterEntry.name;
-    this.players.set(botId, this.freshPlayer({ userId: botId, name }, true));
+    this.players.set(botId, this.freshPlayer({ userId: botId, name }, true, rosterEntry.skin));
     this.bump(true);
+    return this.snapshot();
+  }
+
+  private setSkin(person: JulfPerson, skin: string): JulfSnapshot {
+    const p = this.touch(person);
+    const clean = String(skin ?? '').trim().slice(0, 24);
+    if (!clean) return this.snapshot();
+    if (p.skin !== clean) {
+      p.skin = clean;
+      this.bump(false);
+    }
     return this.snapshot();
   }
 

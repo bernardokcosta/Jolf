@@ -399,4 +399,16 @@ describe('JulfMatch', () => {
     expect(snap.holeSeed).toBe('room-1:m2:hole:1');
     expect(snap.players.every((p) => p.strokes === 0 && p.closedHoles === 0)).toBe(true);
   });
+
+  it('setSkin atualiza a skin do jogador e ignora strings vazias', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'setSkin', skin: 'galaxy' });
+    expect(snap.players.find((p) => p.userId === 'host')?.skin).toBe('galaxy');
+    const prevRev = snap.revision;
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'setSkin', skin: '   ' });
+    expect(snap.revision).toBe(prevRev);
+    expect(snap.players.find((p) => p.userId === 'host')?.skin).toBe('galaxy');
+  });
 });

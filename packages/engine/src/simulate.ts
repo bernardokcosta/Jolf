@@ -3,6 +3,7 @@ import {
   slopeAt,
   surfaceAt,
   type Hole,
+  type MovingWall,
   type SurfaceKind,
   type Sweeper,
 } from './hole.js';
@@ -141,6 +142,89 @@ function collideSegment(
   return true;
 }
 
+export function movingWallSegment(
+  mw: MovingWall,
+  time: number,
+): { a: Point2; b: Point2; vel: Vec2; center: Point2 } {
+  const s = Math.sin(mw.phase + mw.speed * time);
+  const c = Math.cos(mw.phase + mw.speed * time);
+  const cx = mw.center.x + mw.axis.x * s;
+  const cz = mw.center.z + mw.axis.z * s;
+  const dx = Math.cos(mw.angle) * mw.halfLength;
+  const dz = Math.sin(mw.angle) * mw.halfLength;
+  return {
+    center: { x: cx, z: cz },
+    a: { x: cx - dx, z: cz - dz },
+    b: { x: cx + dx, z: cz + dz },
+    vel: { x: mw.axis.x * mw.speed * c, z: mw.axis.z * mw.speed * c },
+  };
+}
+
+function collideMovingWall(
+  pos: Point2,
+  vel: Vec2,
+  mw: MovingWall,
+  time: number,
+  restitution: number,
+): boolean {
+  const seg = movingWallSegment(mw, time);
+  const closest = closestPointOnSegment(pos, seg.a, seg.b);
+  let nx = pos.x - closest.x;
+  let nz = pos.z - closest.z;
+  const dist = Math.hypot(nx, nz);
+  const minDist = BALL_RADIUS + 0.16;
+  if (dist >= minDist) return false;
+  if (dist > 1e-9) {
+    nx /= dist;
+    nz /= dist;
+  } else {
+    const abx = seg.b.x - seg.a.x;
+    const abz = seg.b.z - seg.a.z;
+    const len = Math.hypot(abx, abz) || 1;
+    nx = -abz / len;
+    nz = abx / len;
+    if (seg.vel.x * nx + seg.vel.z * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+  }
+  pos.x = closest.x + nx * minDist;
+  pos.z = closest.z + nz * minDist;
+  const rvx = vel.x - seg.vel.x;
+  const rvz = vel.z - seg.vel.z;
+  const rvn = rvx * nx + rvz * nz;
+  if (rvn < 0) {
+    vel.x -= (1 + restitution) * rvn * nx;
+    vel.z -= (1 + restitution) * rvn * nz;
+  }
+  return true;
+}
+
+function applyPortalCheck(hole: Hole, pos: Point2, vel: Vec2, cooldown: number): number {
+  if (cooldown > 0 || !hole.portals || hole.portals.length === 0) return cooldown;
+  for (const portal of hole.portals) {
+    const dA = Math.hypot(pos.x - portal.a.x, pos.z - portal.a.z);
+    if (dA <= portal.radius) {
+      const spd = Math.hypot(vel.x, vel.z);
+      const nx = spd > 1e-4 ? vel.x / spd : 0;
+      const nz = spd > 1e-4 ? vel.z / spd : 0;
+      pos.x = portal.b.x + nx * (portal.radius * 0.35);
+      pos.z = portal.b.z + nz * (portal.radius * 0.35);
+      return 0.4;
+    }
+    const dB = Math.hypot(pos.x - portal.b.x, pos.z - portal.b.z);
+    if (dB <= portal.radius) {
+      const spd = Math.hypot(vel.x, vel.z);
+      const nx = spd > 1e-4 ? vel.x / spd : 0;
+      const nz = spd > 1e-4 ? vel.z / spd : 0;
+      pos.x = portal.a.x + nx * (portal.radius * 0.35);
+      pos.z = portal.a.z + nz * (portal.radius * 0.35);
+      return 0.4;
+    }
+  }
+  return cooldown;
+}
+
 function isInsideSweeperReach(hole: Hole, pos: Point2): boolean {
   for (const sw of hole.sweepers) {
     if (sw.length <= 0 || Math.abs(sw.angularSpeed) < 1e-4) continue;
@@ -237,6 +321,7 @@ export function simulateShot(
   let lastContactStep = -Infinity;
   const reversalSteps: number[] = [];
   let prevAccelSign = 0;
+  let portalCooldown = 0;
 
   const finish = (outcome: ShotOutcome, endPos: Point2, step: number): ShotResult => {
     const last = trajectory[trajectory.length - 1];
@@ -252,13 +337,24 @@ export function simulateShot(
   }
 
   for (let step = 1; step <= MAX_STEPS; step++) {
-    // Acelerações: ventiladores (zonas) + slope do terreno.
+    // Acelerações: ventiladores (zonas) + boost pads + slope do terreno.
     let ax = 0;
     let az = 0;
     for (const fan of hole.fans) {
       if (rectContains(fan.rect, pos)) {
         ax += fan.dir.x * fan.force;
         az += fan.dir.z * fan.force;
+      }
+    }
+    if (hole.boosts) {
+      for (const boost of hole.boosts) {
+        if (rectContains(boost.rect, pos)) {
+          const along = vel.x * boost.dir.x + vel.z * boost.dir.z;
+          if (along < boost.speed) {
+            ax += boost.dir.x * 42;
+            az += boost.dir.z * 42;
+          }
+        }
       }
     }
     const slope = slopeAt(hole, pos.x, pos.z);
@@ -330,6 +426,21 @@ export function simulateShot(
         if (collideSweeper(pos, vel, sweeper, subTime, SWEEPER_RESTITUTION)) {
           lastContactStep = step;
         }
+      }
+
+      if (hole.movingWalls) {
+        for (const mw of hole.movingWalls) {
+          if (collideMovingWall(pos, vel, mw, subTime, SWEEPER_RESTITUTION)) {
+            lastContactStep = step;
+          }
+        }
+      }
+
+      if (portalCooldown > 0) portalCooldown = Math.max(0, portalCooldown - subDt);
+      const nextCd = applyPortalCheck(hole, pos, vel, portalCooldown);
+      if (nextCd > portalCooldown) {
+        portalCooldown = nextCd;
+        lastContactStep = step;
       }
 
       for (const wall of hole.walls) {
@@ -426,6 +537,7 @@ interface SimBall {
   lastContactStep: number;
   reversalSteps: number[];
   prevAccelSign: number;
+  portalCooldown: number;
 }
 
 function simulateMultiBallShot(
@@ -453,6 +565,7 @@ function simulateMultiBallShot(
     lastContactStep: -Infinity,
     reversalSteps: [],
     prevAccelSign: 0,
+    portalCooldown: 0,
   };
 
   const balls: SimBall[] = [
@@ -471,6 +584,7 @@ function simulateMultiBallShot(
       lastContactStep: -Infinity,
       reversalSteps: [] as number[],
       prevAccelSign: 0,
+      portalCooldown: 0,
     })),
   ];
 
@@ -522,6 +636,17 @@ function simulateMultiBallShot(
         if (rectContains(fan.rect, b.pos)) {
           ax += fan.dir.x * fan.force;
           az += fan.dir.z * fan.force;
+        }
+      }
+      if (hole.boosts) {
+        for (const boost of hole.boosts) {
+          if (rectContains(boost.rect, b.pos)) {
+            const along = b.vel.x * boost.dir.x + b.vel.z * boost.dir.z;
+            if (along < boost.speed) {
+              ax += boost.dir.x * 42;
+              az += boost.dir.z * 42;
+            }
+          }
         }
       }
       const slope = slopeAt(hole, b.pos.x, b.pos.z);
@@ -640,6 +765,21 @@ function simulateMultiBallShot(
           if (collideSweeper(b.pos, b.vel, sweeper, subTime, SWEEPER_RESTITUTION)) {
             b.lastContactStep = step;
           }
+        }
+
+        if (hole.movingWalls) {
+          for (const mw of hole.movingWalls) {
+            if (collideMovingWall(b.pos, b.vel, mw, subTime, SWEEPER_RESTITUTION)) {
+              b.lastContactStep = step;
+            }
+          }
+        }
+
+        if (b.portalCooldown > 0) b.portalCooldown = Math.max(0, b.portalCooldown - subDt);
+        const nextCd = applyPortalCheck(hole, b.pos, b.vel, b.portalCooldown);
+        if (nextCd > b.portalCooldown) {
+          b.portalCooldown = nextCd;
+          b.lastContactStep = step;
         }
 
         for (const wall of hole.walls) {

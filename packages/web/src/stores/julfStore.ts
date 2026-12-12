@@ -43,6 +43,7 @@ interface JulfState {
     power?: number;
     name?: string;
     botId?: string;
+    skin?: string;
   }) => Promise<void>;
   setAimPower: (power: number | null) => void;
   toggleCameraMode: () => void;
@@ -258,6 +259,7 @@ export const useJulfStore = create<JulfState>((set, get) => {
         ...(input.angleRad !== undefined ? { angleRad: input.angleRad } : {}),
         ...(input.power !== undefined ? { power: input.power } : {}),
         ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.skin !== undefined ? { skin: input.skin } : {}),
         ...(input.botId !== undefined ? { botId: input.botId } : {}),
       };
       set({ pending: true, error: null });

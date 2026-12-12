@@ -17,6 +17,7 @@ export interface StandaloneLobbyProps {
   onCreateRoom: (playerName: string) => void;
   onJoinRoom: (playerName: string, roomCode: string) => void;
   onOpenSettings: () => void;
+  onOpenSkins: () => void;
 }
 
 export function StandaloneLobby({
@@ -27,6 +28,7 @@ export function StandaloneLobby({
   onCreateRoom,
   onJoinRoom,
   onOpenSettings,
+  onOpenSkins,
 }: StandaloneLobbyProps) {
   const languagePref = useJulfPreferences((s) => s.language);
   const setLanguage = useJulfPreferences((s) => s.setLanguage);
@@ -63,8 +65,18 @@ export function StandaloneLobby({
       dir={dir}
       className="relative flex h-full w-full items-center justify-center overflow-auto bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)] px-4 pb-6 pt-16 sm:p-6"
     >
-      {/* Top-right language selector + audio settings (padrão Juno) */}
+      {/* Top-right language selector + skins + audio settings (padrão Juno) */}
       <div className="absolute right-3 top-3 z-20 flex items-center gap-2 sm:right-4 sm:top-4">
+        <button
+          type="button"
+          aria-label={t.skins}
+          title={t.skins}
+          onClick={onOpenSkins}
+          className="glass flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition hover:bg-white/15"
+        >
+          <span>🎨</span>
+          <span className="hidden sm:inline">{t.skins}</span>
+        </button>
         <button
           type="button"
           aria-label={t.settings}

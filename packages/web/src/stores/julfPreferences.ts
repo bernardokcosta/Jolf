@@ -13,6 +13,7 @@ interface PersistedPrefs {
   musicVolume: number;
   sfxEnabled: boolean;
   sfxVolume: number;
+  ballSkin: string;
 }
 
 function parsePrefs(raw: string | null): PersistedPrefs {
@@ -22,6 +23,7 @@ function parsePrefs(raw: string | null): PersistedPrefs {
     musicVolume: 0.7,
     sfxEnabled: true,
     sfxVolume: 0.8,
+    ballSkin: 'classic',
   };
   if (!raw) return defaults;
   try {
@@ -42,6 +44,10 @@ function parsePrefs(raw: string | null): PersistedPrefs {
         typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)
           ? Math.max(0, Math.min(1, parsed.sfxVolume))
           : defaults.sfxVolume,
+      ballSkin:
+        typeof parsed.ballSkin === 'string' && parsed.ballSkin.trim().length > 0
+          ? parsed.ballSkin.trim().slice(0, 24)
+          : defaults.ballSkin,
     };
   } catch {
     return defaults;
@@ -75,6 +81,7 @@ interface JulfPreferencesState extends PersistedPrefs {
   setMusicVolume: (vol: number) => void;
   setSfxEnabled: (enabled: boolean) => void;
   setSfxVolume: (vol: number) => void;
+  setBallSkin: (skin: string) => void;
 }
 
 const initial = loadPrefs();
@@ -88,6 +95,7 @@ export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
       musicVolume: s.musicVolume,
       sfxEnabled: s.sfxEnabled,
       sfxVolume: s.sfxVolume,
+      ballSkin: s.ballSkin,
     });
   };
   return {
@@ -121,6 +129,11 @@ export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
     },
     setSfxVolume: (sfxVolume) => {
       set({ sfxVolume: Math.max(0, Math.min(1, sfxVolume)) });
+      persist();
+    },
+    setBallSkin: (ballSkin) => {
+      const clean = ballSkin.trim().slice(0, 24) || 'classic';
+      set({ ballSkin: clean });
       persist();
     },
   };

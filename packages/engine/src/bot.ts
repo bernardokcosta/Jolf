@@ -25,13 +25,13 @@ export type BotPersonality =
   | 'strategist'
   | 'lucky';
 
-export const BOT_ROSTER: readonly { name: string; personality: BotPersonality }[] = [
-  { name: 'Sniper', personality: 'sniper' },
-  { name: 'Tabelinha', personality: 'trickster' },
-  { name: 'Canhão', personality: 'aggressive' },
-  { name: 'Trombadinha', personality: 'chaos' },
-  { name: 'Maestro', personality: 'strategist' },
-  { name: 'Ziguezague', personality: 'lucky' },
+export const BOT_ROSTER: readonly { name: string; personality: BotPersonality; skin: string }[] = [
+  { name: 'Sniper', personality: 'sniper', skin: 'eightball' },
+  { name: 'Tabelinha', personality: 'trickster', skin: 'soccer' },
+  { name: 'Canhão', personality: 'aggressive', skin: 'lava' },
+  { name: 'Trombadinha', personality: 'chaos', skin: 'basketball' },
+  { name: 'Maestro', personality: 'strategist', skin: 'gold' },
+  { name: 'Ziguezague', personality: 'lucky', skin: 'galaxy' },
 ];
 
 export function personalityForBot(seedOrId: string): BotPersonality {
@@ -132,6 +132,24 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
   blocked[goalIdx] = 0;
   dist[goalIdx] = 0;
 
+  const portalEdges = new Map<number, number[]>();
+  if (hole.portals) {
+    for (const p of hole.portals) {
+      const [ax, az] = toCell(p.a);
+      const [bx, bz] = toCell(p.b);
+      const ia = az * cols + ax;
+      const ib = bz * cols + bx;
+      blocked[ia] = 0;
+      blocked[ib] = 0;
+      const la = portalEdges.get(ia) ?? [];
+      la.push(ib);
+      portalEdges.set(ia, la);
+      const lb = portalEdges.get(ib) ?? [];
+      lb.push(ia);
+      portalEdges.set(ib, lb);
+    }
+  }
+
   const inQueue = new Uint8Array(cols * rows);
   const queue: number[] = [goalIdx];
   inQueue[goalIdx] = 1;
@@ -152,7 +170,6 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
         if (blocked[cy * cols + nx] || blocked[ny * cols + cx]) continue;
       }
       const nzWorld = hole.bounds.minZ + (ny + 0.5) * STEP;
-      // Leve viés lateral por personalidade faz bots escolherem caminhos diferentes em bifurcações/arenas!
       const biasPenalty =
         lateralBias !== 0 && Math.sign(nzWorld - midZ) === Math.sign(lateralBias)
           ? 0.06 * Math.abs(lateralBias)
@@ -164,6 +181,18 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
         if (!inQueue[nIdx]) {
           inQueue[nIdx] = 1;
           queue.push(nIdx);
+        }
+      }
+    }
+    const warps = portalEdges.get(cur);
+    if (warps) {
+      for (const target of warps) {
+        if (cd + 0.5 < dist[target]!) {
+          dist[target] = cd + 0.5;
+          if (!inQueue[target]) {
+            inQueue[target] = 1;
+            queue.push(target);
+          }
         }
       }
     }

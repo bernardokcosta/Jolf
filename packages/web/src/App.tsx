@@ -1,7 +1,8 @@
-import { computeStandings, generateHole, HOLES_PER_MATCH, JULF_MAX_PLAYERS } from '@julf/engine';
+import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JULF_MAX_PLAYERS } from '@julf/engine';
 import { useEffect, useMemo, useState } from 'react';
 import { RankingModal } from './components/RankingModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SkinModal } from './components/SkinModal';
 import { StandaloneLobby } from './components/StandaloneLobby';
 import { getLanguageDirection, normalizeLanguage } from './i18n/languages';
 import { getTranslations, type TranslationStrings } from './i18n/translations';
@@ -42,6 +43,7 @@ export function App() {
   const languagePref = useJulfPreferences((s) => s.language);
   const musicEnabled = useJulfPreferences((s) => s.musicEnabled);
   const musicVolume = useJulfPreferences((s) => s.musicVolume);
+  const ballSkin = useJulfPreferences((s) => s.ballSkin);
 
   const isVeyvox = context?.mode === 'veyvox';
   const effectiveLang = useMemo(() => {
@@ -56,7 +58,16 @@ export function App() {
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
   const [shotToast, setShotToast] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [skinsOpen, setSkinsOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
+
+  const previewCourseId = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('preview');
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= COURSES_100.length ? n : null;
+  }, []);
 
   const initialRoomCode = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -119,6 +130,30 @@ export function App() {
     setShotToast(null);
   }, [currentHoleIndex]);
 
+  // Sincroniza skin salva do jogador com a sala assim que entra ou hidrata do Veyvox.
+  const myServerSkin = snapshot?.players.find((p) => p.userId === context?.userId)?.skin ?? 'classic';
+  const myInRoom = !!snapshot?.players.some((p) => p.userId === context?.userId && !p.left);
+  useEffect(() => {
+    if (!myInRoom || !ballSkin || myServerSkin === ballSkin) return;
+    void command({ type: 'setSkin', skin: ballSkin });
+  }, [myInRoom, ballSkin, myServerSkin, command]);
+
+  // Modo de pré-visualização rápida de fase (?preview=1..100) para inspeção visual.
+  if (previewCourseId) {
+    const bp = COURSES_100[previewCourseId - 1]!;
+    return (
+      <div className="relative h-screen w-screen overflow-hidden bg-surface-primary text-txt-primary">
+        <GameCanvas previewCourseId={previewCourseId} />
+        <div className="glass-strong pointer-events-none absolute left-4 top-4 z-30 rounded-2xl px-4 py-2 text-sm font-black shadow-xl">
+          #{bp.id} · {bp.name}{' '}
+          <span className="ml-1 rounded bg-white/15 px-1.5 py-0.5 text-xs font-semibold text-accent-primary">
+            Par {bp.par} · {bp.theme}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   if (standaloneMenu && !snapshot) {
     return (
       <>
@@ -130,10 +165,12 @@ export function App() {
           onCreateRoom={(name) => void useJulfStore.getState().createStandaloneRoom(name)}
           onJoinRoom={(name, code) => void useJulfStore.getState().joinStandaloneRoom(name, code)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSkins={() => setSkinsOpen(true)}
         />
         {settingsOpen && (
           <SettingsModal t={t} isVeyvox={false} onClose={() => setSettingsOpen(false)} />
         )}
+        {skinsOpen && <SkinModal t={t} onClose={() => setSkinsOpen(false)} />}
       </>
     );
   }
@@ -253,6 +290,15 @@ export function App() {
               🏆
             </button>
           )}
+          <button
+            type="button"
+            aria-label={t.skins}
+            title={t.skins}
+            className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+            onClick={() => setSkinsOpen(true)}
+          >
+            🎨
+          </button>
           <button
             type="button"
             aria-label={t.settings}
@@ -498,16 +544,25 @@ export function App() {
               ))}
             </ul>
 
-            {canAddBot && (
+            <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                disabled={pending}
-                className="mt-3 w-full rounded-xl border border-dashed border-white/25 bg-white/5 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15 disabled:opacity-40"
-                onClick={() => void command({ type: 'addBot' })}
+                className="flex-1 rounded-xl border border-white/15 bg-white/8 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15"
+                onClick={() => setSkinsOpen(true)}
               >
-                {t.addBot} ({activePlayers.length}/{JULF_MAX_PLAYERS})
+                🎨 {t.skins}
               </button>
-            )}
+              {canAddBot && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  className="flex-1 rounded-xl border border-dashed border-white/25 bg-white/5 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15 disabled:opacity-40"
+                  onClick={() => void command({ type: 'addBot' })}
+                >
+                  {t.addBot} ({activePlayers.length}/{JULF_MAX_PLAYERS})
+                </button>
+              )}
+            </div>
 
             {isHost ? (
               <button
@@ -657,6 +712,15 @@ export function App() {
 
       {settingsOpen && (
         <SettingsModal t={t} isVeyvox={isVeyvox} onClose={() => setSettingsOpen(false)} />
+      )}
+      {skinsOpen && (
+        <SkinModal
+          t={t}
+          onClose={() => setSkinsOpen(false)}
+          onSelectSkin={(skin) => {
+            if (snapshot) void command({ type: 'setSkin', skin });
+          }}
+        />
       )}
       {rankingOpen && <RankingModal t={t} onClose={() => setRankingOpen(false)} />}
     </div>

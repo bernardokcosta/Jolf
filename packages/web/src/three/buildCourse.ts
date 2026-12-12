@@ -1,9 +1,11 @@
 import {
   CELL,
   heightAt,
+  movingWallSegment,
   SeededRng,
   type Hole,
   type HoleTheme,
+  type MovingWall,
   type Rect,
   type Sweeper,
 } from '@julf/engine';
@@ -229,12 +231,12 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     skyTop: 0x131d42,
     skyBottom: 0x2b3f7a,
     fog: 0x233568,
-    sunColor: 0xd0e4ff,
-    sunIntensity: 1.75,
-    hemiSky: 0x80a6eb,
-    hemiGround: 0x2b454d,
-    grassA: 0x3da888,
-    grassB: 0x2f8c72,
+    sunColor: 0xdcecff,
+    sunIntensity: 2.05,
+    hemiSky: 0x99bef7,
+    hemiGround: 0x3b6369,
+    grassA: 0x45bd99,
+    grassB: 0x359e80,
     skirtColor: 0x333f63,
     wallTex: 'textures/stone_wall.webp',
     wallTint: 0x5d6d9e,
@@ -258,6 +260,12 @@ export interface CourseScene {
   bladeGroups: THREE.Group[];
   /** Braços dos varredores (girar conforme o relógio da tacada/animação). */
   sweepers: { group: THREE.Group; sweeper: Sweeper }[];
+  /** Portões deslizantes sincronizados com o relógio contínuo do buraco. */
+  movingWalls: { mesh: THREE.Group; wall: MovingWall }[];
+  /** Discos giratórios de portais. */
+  portalDiscs: THREE.Mesh[];
+  /** Texturas de faixas turbo (animar offset.x para efeito de velocidade). */
+  boostTextures: THREE.Texture[];
   /** Texturas de água (animar offset). */
   waterTextures: THREE.Texture[];
   /** Faixas de vento decorativas por zona de ventilador. */
@@ -266,6 +274,101 @@ export interface CourseScene {
   flagGroup: THREE.Group | null;
   /** Malha do pano da bandeira (ondula em torno do mastro). */
   flagCloth: THREE.Mesh | null;
+}
+
+function buildBoostTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#082032';
+  ctx.fillRect(0, 0, 128, 128);
+  // Bordas neon
+  ctx.fillStyle = '#00f5d4';
+  ctx.fillRect(0, 0, 128, 8);
+  ctx.fillRect(0, 120, 128, 8);
+  // Dois chevrons brilhantes apontando para +X
+  ctx.strokeStyle = '#00f5d4';
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const ox of [24, 84]) {
+    ctx.beginPath();
+    ctx.moveTo(ox, 28);
+    ctx.lineTo(ox + 28, 64);
+    ctx.lineTo(ox, 100);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildPortalTexture(hexColor: number): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const col = new THREE.Color(hexColor);
+  const css = `#${col.getHexString()}`;
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.35, css);
+  grad.addColorStop(0.85, 'rgba(10,16,32,0.85)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  // Espiral de vórtice
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 4;
+  for (let arm = 0; arm < 3; arm++) {
+    ctx.beginPath();
+    const base = (arm * Math.PI * 2) / 3;
+    for (let t = 0; t < 24; t++) {
+      const a = base + t * 0.24;
+      const r = 6 + t * 2.1;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      if (t === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildHazardStripeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.fillStyle = '#18181b';
+  for (let x = -64; x < 192; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 16, 0);
+    ctx.lineTo(x - 16, 64);
+    ctx.lineTo(x - 32, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 const SURFACE_TEXTURE: Record<string, string> = {
@@ -478,6 +581,9 @@ export function buildCourse(hole: Hole): CourseScene {
   const palette = THEME_PALETTES[hole.theme ?? 'meadow'];
   const bladeGroups: THREE.Group[] = [];
   const sweepers: CourseScene['sweepers'] = [];
+  const movingWalls: CourseScene['movingWalls'] = [];
+  const portalDiscs: THREE.Mesh[] = [];
+  const boostTextures: THREE.Texture[] = [];
   const waterTextures: THREE.Texture[] = [];
   const windStreaks: CourseScene['windStreaks'] = [];
   let flagGroup: THREE.Group | null = null;
@@ -554,12 +660,10 @@ export function buildCourse(hole: Hole): CourseScene {
     for (let cz = minCZ; cz <= maxCZ; cz++) {
       for (let cx = minCX; cx <= maxCX; cx++) {
         if (floorSet.has(`${cx},${cz}`)) continue;
-        // Só coloca lagoa em células realmente entre trechos da ilha (cercadas em X ou em Z).
+        // Só coloca lagoa em células totalmente cercadas (X e Z), nunca água flutuando entre ilhas desconectadas!
         const enclosedX = hasFloorInDir(cx, cz, -1, 0) && hasFloorInDir(cx, cz, 1, 0);
         const enclosedZ = hasFloorInDir(cx, cz, 0, -1) && hasFloorInDir(cx, cz, 0, 1);
         if (enclosedX && enclosedZ) {
-          basinCells.push({ cx, cz });
-        } else if (hole.archetype === 'island' && enclosedX) {
           basinCells.push({ cx, cz });
         }
       }
@@ -642,25 +746,43 @@ export function buildCourse(hole: Hole): CourseScene {
     roughness: 0.45,
     metalness: 0.08,
   });
+  const superWallMat = stdMat({
+    color: 0x3b0764,
+    emissive: 0x9333ea,
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
+    metalness: 0.35,
+  });
+  const superCapMat = stdMat({
+    color: 0xff2bd6,
+    emissive: 0xff2bd6,
+    emissiveIntensity: 0.85,
+    roughness: 0.18,
+    metalness: 0.2,
+  });
 
   const postHeights = new Map<string, { x: number; z: number; minY: number; maxY: number }>();
   for (const wall of hole.walls) {
+    const isSuper = (wall.restitution ?? 0) > 1.0;
     const dx = wall.b.x - wall.a.x;
     const dz = wall.b.z - wall.a.z;
     const len = Math.hypot(dx, dz);
     if (len < 1e-6) continue;
     const hA = heightAt(hole, wall.a.x, wall.a.z);
     const hB = heightAt(hole, wall.b.x, wall.b.z);
-    const minH = Math.min(hA, hB);
     const maxH = Math.max(hA, hB);
-    const baseY = minH - 0.1;
+    // Ancoragem fixa no piso (-0.15) evita qualquer fresta escura embaixo de paredes em rampas/platôs!
+    const baseY = -0.15;
     const topY = maxH + WALL_H;
     const totalH = topY - baseY;
     const angle = -Math.atan2(dz, dx);
     const mx = (wall.a.x + wall.b.x) / 2;
     const mz = (wall.a.z + wall.b.z) / 2;
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(len, totalH, WALL_T), wallMat);
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(len, totalH, WALL_T),
+      isSuper ? superWallMat : wallMat,
+    );
     body.position.set(mx, baseY + totalH / 2, mz);
     body.rotation.y = angle;
     body.castShadow = true;
@@ -669,7 +791,7 @@ export function buildCourse(hole: Hole): CourseScene {
 
     const cap = new THREE.Mesh(
       new THREE.BoxGeometry(len, 0.1, WALL_T + 0.06),
-      capMat,
+      isSuper ? superCapMat : capMat,
     );
     cap.position.set(mx, topY + 0.05, mz);
     cap.rotation.y = angle;
@@ -879,6 +1001,159 @@ export function buildCourse(hole: Hole): CourseScene {
     sweepers.push({ group: pivot, sweeper });
   }
 
+  // Faixas turbo (Boost Pads): painel neon embutido no piso com chevrons animados.
+  if (hole.boosts && hole.boosts.length > 0) {
+    for (const boost of hole.boosts) {
+      const bw2 = boost.rect.maxX - boost.rect.minX;
+      const bd2 = boost.rect.maxZ - boost.rect.minZ;
+      const bcx2 = (boost.rect.minX + boost.rect.maxX) / 2;
+      const bcz2 = (boost.rect.minZ + boost.rect.maxZ) / 2;
+      const by = heightAt(hole, bcx2, bcz2);
+      const isHoriz = Math.abs(boost.dir.x) >= Math.abs(boost.dir.z);
+      const len = isHoriz ? bw2 : bd2;
+      const wid = isHoriz ? bd2 : bw2;
+      const tex = buildBoostTexture();
+      if (tex) {
+        tex.repeat.set(Math.max(1, len / 2.2), 1);
+        boostTextures.push(tex);
+      }
+      const pad = new THREE.Mesh(
+        new THREE.PlaneGeometry(len, wid),
+        stdMat({
+          map: tex ?? undefined,
+          color: 0xffffff,
+          emissive: 0x00d4b8,
+          emissiveIntensity: 0.45,
+          roughness: 0.28,
+          metalness: 0.15,
+        }),
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.rotation.z = -Math.atan2(boost.dir.z, boost.dir.x);
+      pad.position.set(bcx2, by + 0.036, bcz2);
+      pad.receiveShadow = true;
+      group.add(pad);
+    }
+  }
+
+  // Portais pareados (Teleporters): anel brilhante + vórtice giratório + aura colorida.
+  if (hole.portals && hole.portals.length > 0) {
+    for (const portal of hole.portals) {
+      const hex = portal.color ?? 0x00e5ff;
+      const vortexTex = buildPortalTexture(hex);
+      for (const pt of [portal.a, portal.b]) {
+        const py = heightAt(hole, pt.x, pt.z);
+        const pGroup = new THREE.Group();
+        pGroup.position.set(pt.x, py + 0.03, pt.z);
+
+        const outerRing = new THREE.Mesh(
+          new THREE.TorusGeometry(portal.radius, 0.095, 12, 32),
+          stdMat({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 0.9,
+            roughness: 0.2,
+            metalness: 0.35,
+          }),
+        );
+        outerRing.rotation.x = Math.PI / 2;
+        outerRing.position.y = 0.06;
+        pGroup.add(outerRing);
+
+        const disc = new THREE.Mesh(
+          new THREE.CircleGeometry(portal.radius * 0.92, 28),
+          new THREE.MeshBasicMaterial({
+            map: vortexTex ?? undefined,
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.92,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        disc.rotation.x = -Math.PI / 2;
+        disc.position.y = 0.04;
+        pGroup.add(disc);
+        portalDiscs.push(disc);
+
+        // Pequeno aro flutuante translúcido para fácil identificação em visão geral.
+        const halo = new THREE.Mesh(
+          new THREE.TorusGeometry(portal.radius * 0.72, 0.035, 8, 24),
+          new THREE.MeshBasicMaterial({
+            color: hex,
+            transparent: true,
+            opacity: 0.55,
+          }),
+        );
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 0.28;
+        pGroup.add(halo);
+
+        group.add(pGroup);
+      }
+    }
+  }
+
+  // Portões deslizantes (Moving Walls): barra listrada amarela/preta + trilho no piso.
+  if (hole.movingWalls && hole.movingWalls.length > 0) {
+    const hazardTex = buildHazardStripeTexture();
+    const gateMat = stdMat({
+      map: hazardTex ?? undefined,
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const gateCapMat = stdMat({
+      color: 0xfacc15,
+      emissive: 0x713f12,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.35,
+    });
+    const trackMat = stdMat({ color: 0x1e293b, roughness: 0.85, metalness: 0.2 });
+
+    for (const mw of hole.movingWalls) {
+      const cy = heightAt(hole, mw.center.x, mw.center.z);
+      // Trilho no piso indicando a faixa de oscilação do portão.
+      const axisLen = Math.hypot(mw.axis.x, mw.axis.z) * 2 + 0.65;
+      if (axisLen > 0.45) {
+        const track = new THREE.Mesh(new THREE.BoxGeometry(axisLen, 0.032, 0.26), trackMat);
+        track.position.set(mw.center.x, cy + 0.02, mw.center.z);
+        track.rotation.y = -Math.atan2(mw.axis.z, mw.axis.x);
+        group.add(track);
+      }
+
+      const gateGroup = new THREE.Group();
+      const seg = movingWallSegment(mw, 0);
+      const len = Math.max(0.2, mw.halfLength * 2);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.58, 0.28), gateMat);
+      bar.position.y = 0.3;
+      bar.castShadow = true;
+      bar.receiveShadow = true;
+      gateGroup.add(bar);
+
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.06, 0.09, 0.32), gateCapMat);
+      topBar.position.y = 0.62;
+      topBar.castShadow = true;
+      gateGroup.add(topBar);
+
+      // Pontas arredondadas nas extremidades
+      for (const sx of [-mw.halfLength, mw.halfLength]) {
+        const endPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.66, 12), gateCapMat);
+        endPost.position.set(sx, 0.33, 0);
+        endPost.castShadow = true;
+        gateGroup.add(endPost);
+      }
+
+      const mx = (seg.a.x + seg.b.x) / 2;
+      const mz = (seg.a.z + seg.b.z) / 2;
+      gateGroup.position.set(mx, heightAt(hole, mx, mz), mz);
+      gateGroup.rotation.y = -mw.angle;
+      group.add(gateGroup);
+      movingWalls.push({ mesh: gateGroup, wall: mw });
+    }
+  }
+
   // Cup + bandeira (CORRIGIDA: flagGroup posicionado NO cup, pano ondula no eixo local!).
   {
     const cupY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
@@ -1038,5 +1313,17 @@ export function buildCourse(hole: Hole): CourseScene {
     group.add(cloud);
   }
 
-  return { group, palette, bladeGroups, sweepers, waterTextures, windStreaks, flagGroup, flagCloth };
+  return {
+    group,
+    palette,
+    bladeGroups,
+    sweepers,
+    movingWalls,
+    portalDiscs,
+    boostTextures,
+    waterTextures,
+    windStreaks,
+    flagGroup,
+    flagCloth,
+  };
 }

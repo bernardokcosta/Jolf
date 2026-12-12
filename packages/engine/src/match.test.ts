@@ -411,4 +411,16 @@ describe('JulfMatch', () => {
     expect(snap.revision).toBe(prevRev);
     expect(snap.players.find((p) => p.userId === 'host')?.skin).toBe('galaxy');
   });
+
+  it('espectador consegue ler o estado durante a partida sem erro', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    expect(snap.phase).toBe('playing');
+    const spectatorSnap = match.read({ userId: 'spec-1', name: 'Espectador' });
+    expect(spectatorSnap.phase).toBe('playing');
+    expect(spectatorSnap.holeIndex).toBe(1);
+    expect(spectatorSnap.players.some((p) => p.userId === 'spec-1')).toBe(false);
+  });
 });

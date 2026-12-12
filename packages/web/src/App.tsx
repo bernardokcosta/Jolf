@@ -320,6 +320,10 @@ export function App() {
             type="button"
             className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-rose-600/80"
             onClick={() => {
+              if (!myInRoom) {
+                useJulfStore.getState().transport?.leaveRoom();
+                return;
+              }
               void command({ type: 'leave' }).finally(() => {
                 useJulfStore.getState().transport?.leaveRoom();
               });
@@ -439,7 +443,11 @@ export function App() {
                 : 'glass text-white'
             }`}
           >
-            {myTurn ? t.yourTurn : `${t.waitTurn} ${currentPlayerName}…`}
+            {myTurn
+              ? t.yourTurn
+              : !myInRoom
+                ? `👁 ${t.waitTurn} ${currentPlayerName}…`
+                : `${t.waitTurn} ${currentPlayerName}…`}
             {snapshot.turnDeadlineAt && (
               <span
                 className={`ml-1.5 font-mono ${

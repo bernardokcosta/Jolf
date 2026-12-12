@@ -82,7 +82,7 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
       if (typeof skin !== 'string' || !skin.trim()) {
         throw new JulfError('invalid_body', 400);
       }
-      return { type: 'setSkin', skin: skin.trim().slice(0, 24) };
+      return { type: 'setSkin', skin: skin.trim().slice(0, 96) };
     }
     case 'shoot': {
       const angleRad = body.angleRad;

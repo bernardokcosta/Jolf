@@ -113,7 +113,15 @@ export const useJulfStore = create<JulfState>((set, get) => {
       void get().load();
     });
     await get().load();
-    if (!get().snapshot) {
+    const snapAfterLoad = get().snapshot;
+    const meId = get().context?.userId;
+    if (!snapAfterLoad) {
+      await get().join();
+    } else if (
+      snapAfterLoad.phase === 'lobby' &&
+      meId &&
+      !snapAfterLoad.players.some((p) => p.userId === meId && !p.left)
+    ) {
       await get().join();
     }
   };
@@ -222,7 +230,8 @@ export const useJulfStore = create<JulfState>((set, get) => {
           const cur = get().snapshot;
           if (cur && meId && cur.phase === 'playing') {
             const mine = cur.players.find((p) => p.userId === meId);
-            if (!mine || mine.left) {
+            // Só tenta reconectar quem JÁ era jogador da partida e saiu; espectadores assistem direto!
+            if (mine && mine.left) {
               void get().join();
             }
           }

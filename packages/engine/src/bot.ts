@@ -26,12 +26,12 @@ export type BotPersonality =
   | 'lucky';
 
 export const BOT_ROSTER: readonly { name: string; personality: BotPersonality; skin: string }[] = [
-  { name: 'Sniper', personality: 'sniper', skin: 'eightball' },
-  { name: 'Tabelinha', personality: 'trickster', skin: 'soccer' },
-  { name: 'Canhão', personality: 'aggressive', skin: 'lava' },
-  { name: 'Trombadinha', personality: 'chaos', skin: 'basketball' },
-  { name: 'Maestro', personality: 'strategist', skin: 'gold' },
-  { name: 'Ziguezague', personality: 'lucky', skin: 'galaxy' },
+  { name: 'Sniper', personality: 'sniper', skin: 'v2:s=eightball|c=auto|h=cowboy|t=gold' },
+  { name: 'Tabelinha', personality: 'trickster', skin: 'v2:s=soccer|c=auto|h=cap|t=neon' },
+  { name: 'Canhão', personality: 'aggressive', skin: 'v2:s=lava|c=auto|h=viking|t=fire' },
+  { name: 'Trombadinha', personality: 'chaos', skin: 'v2:s=basketball|c=auto|h=horns|t=toxic' },
+  { name: 'Maestro', personality: 'strategist', skin: 'v2:s=gold|c=auto|h=tophat|t=rainbow' },
+  { name: 'Ziguezague', personality: 'lucky', skin: 'v2:s=galaxy|c=auto|h=propeller|t=void' },
 ];
 
 export function personalityForBot(seedOrId: string): BotPersonality {

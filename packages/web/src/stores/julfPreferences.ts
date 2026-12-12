@@ -46,7 +46,7 @@ function parsePrefs(raw: string | null): PersistedPrefs {
           : defaults.sfxVolume,
       ballSkin:
         typeof parsed.ballSkin === 'string' && parsed.ballSkin.trim().length > 0
-          ? parsed.ballSkin.trim().slice(0, 24)
+          ? parsed.ballSkin.trim().slice(0, 96)
           : defaults.ballSkin,
     };
   } catch {
@@ -132,7 +132,7 @@ export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
       persist();
     },
     setBallSkin: (ballSkin) => {
-      const clean = ballSkin.trim().slice(0, 24) || 'classic';
+      const clean = ballSkin.trim().slice(0, 96) || 'classic';
       set({ ballSkin: clean });
       persist();
     },

@@ -16,7 +16,13 @@ import { useEffect, useRef } from 'react';
 import { useJulfStore } from '../stores/julfStore';
 import { playSfx } from '../stores/julfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
-import { getBallSkinMaterial, normalizeSkinId } from './ballSkins';
+import {
+  buildBallHat,
+  getBallSkinMaterial,
+  parseBallCosmetics,
+  resolveAccentHex,
+  sampleTrailColor,
+} from './ballSkins';
 
 /**
  * Cena 3D do buraco + mira + animação fluida sem teleporte + câmera dinâmica.
@@ -72,6 +78,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     sweeperClock: number;
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
+    ballHats: Map<string, THREE.Group>;
     preview: THREE.Points;
     previewVisible: boolean;
     aimRing: THREE.Mesh;
@@ -163,19 +170,23 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     aimRing.visible = false;
     scene.add(aimRing);
 
-    // Rastro suave da bola em movimento
+    // Rastro suave e colorido da bola em movimento (suporta rastros personalizados!)
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute(
       'position',
       new THREE.Float32BufferAttribute(new Float32Array(3 * TRAIL_MAX), 3),
     );
+    trailGeo.setAttribute(
+      'color',
+      new THREE.Float32BufferAttribute(new Float32Array(3 * TRAIL_MAX), 3),
+    );
     const trail = new THREE.Points(
       trailGeo,
       new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 0.24,
+        size: 0.3,
+        vertexColors: true,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.85,
         depthWrite: false,
       }),
     );
@@ -195,6 +206,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       sweeperClock: 0,
       balls: new Map(),
       ballShadows: new Map(),
+      ballHats: new Map(),
       preview,
       previewVisible: false,
       aimRing,
@@ -514,11 +526,20 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
               });
             }
 
-            // Atualiza rastro da bola em movimento
+            // Atualiza rastro colorido da bola em movimento conforme o rastro do jogador
+            const shooterSkin = snap.players.find((p) => p.userId === animUser)?.skin;
+            const shooterTrail = parseBallCosmetics(shooterSkin).trail;
             const trailAttr = state.trail.geometry.attributes.position as THREE.BufferAttribute;
+            const colorAttr = state.trail.geometry.attributes.color as THREE.BufferAttribute;
+            const tmpCol = new THREE.Color();
+            const kStart = Math.max(0, i0 - TRAIL_MAX + 1);
+            const totalPts = Math.max(1, i0 - kStart);
             let count = 0;
-            for (let k = Math.max(0, i0 - TRAIL_MAX + 1); k <= i0; k++) {
+            for (let k = kStart; k <= i0; k++) {
               const tp = traj[k]!;
+              const u = count / totalPts;
+              sampleTrailColor(shooterTrail, u, t, tmpCol);
+              colorAttr.setXYZ(count, tmpCol.r, tmpCol.g, tmpCol.b);
               trailAttr.setXYZ(
                 count++,
                 tp.x,
@@ -527,6 +548,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
               );
             }
             trailAttr.needsUpdate = true;
+            colorAttr.needsUpdate = true;
             state.trail.geometry.setDrawRange(0, count);
             state.trail.visible = count > 1;
           }
@@ -563,11 +585,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
         for (const mesh of state.balls.values()) mesh.visible = false;
         for (const sh of state.ballShadows.values()) sh.visible = false;
+        for (const hat of state.ballHats.values()) hat.visible = false;
 
         const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
 
         snap.players.forEach((player, seat) => {
-          const { ball, shadow } = ensureBall(state, player.userId, seat, player.skin);
+          const { ball, shadow, hat } = ensureBall(state, player.userId, seat, player.skin);
           const pushedPos = otherAnimPos.get(player.userId) ?? null;
           const isAnimating =
             (animUser === player.userId && animPos !== null) || pushedPos !== null;
@@ -576,10 +599,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           if (alreadyHoled && !isAnimating) {
             ball.visible = false;
             shadow.visible = false;
+            if (hat) hat.visible = false;
             return;
           }
           ball.visible = true;
           shadow.visible = true;
+          if (hat) hat.visible = true;
 
           const off = isAnimating ? [0, 0] : (offsetByUser.get(player.userId) ?? [0, 0]);
           const base =
@@ -595,6 +620,11 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const prevZ = ball.position.z;
           ball.position.set(px, py, pz);
           shadow.position.set(px, groundY + 0.032, pz);
+          if (hat) {
+            hat.position.set(px, py + BALL_RADIUS * 0.88, pz);
+            const prop = hat.userData.propeller as THREE.Group | undefined;
+            if (prop) prop.rotation.y = t * 14;
+          }
 
           const dx = px - prevX;
           const dz = pz - prevZ;
@@ -952,11 +982,17 @@ function disposeScene(state: {
   course: { group: THREE.Group } | null;
   balls: Map<string, THREE.Mesh>;
   ballShadows: Map<string, THREE.Mesh>;
+  ballHats: Map<string, THREE.Group>;
   preview: THREE.Points;
   aimRing: THREE.Mesh;
   trail: THREE.Points;
   bursts: Burst[];
 }): void {
+  for (const hat of state.ballHats.values()) {
+    state.scene.remove(hat);
+    disposeGroup(hat);
+  }
+  state.ballHats.clear();
   for (const b of state.bursts) {
     state.scene.remove(b.sprite);
     (b.sprite.material as THREE.Material).dispose();
@@ -994,46 +1030,66 @@ function ensureBall(
     scene: THREE.Scene;
     balls: Map<string, THREE.Mesh>;
     ballShadows: Map<string, THREE.Mesh>;
+    ballHats: Map<string, THREE.Group>;
   },
   userId: string,
   seat: number,
   skin?: string,
-): { ball: THREE.Mesh; shadow: THREE.Mesh } {
+): { ball: THREE.Mesh; shadow: THREE.Mesh; hat: THREE.Group | null } {
   const seatColor = SEAT_COLORS[seat % SEAT_COLORS.length]!;
-  const skinKey = `${normalizeSkinId(skin)}:${seatColor}`;
-  const existing = state.balls.get(userId);
-  const existingShadow = state.ballShadows.get(userId);
-  if (existing && existingShadow) {
-    if (existing.userData.skinKey !== skinKey) {
-      existing.material = getBallSkinMaterial(skin, seatColor);
-      existing.userData.skinKey = skinKey;
-    }
-    return { ball: existing, shadow: existingShadow };
+  const cos = parseBallCosmetics(skin);
+  const accentHex = resolveAccentHex(cos.color, seatColor);
+  const skinKey = `${cos.skin}:${cos.color}:${seatColor}`;
+  const hatKey = `${cos.hat}:${accentHex}`;
+
+  let ball = state.balls.get(userId);
+  let shadow = state.ballShadows.get(userId);
+  if (!ball || !shadow) {
+    ball = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS, 26, 20),
+      getBallSkinMaterial(skin, seatColor),
+    );
+    ball.userData.skinKey = skinKey;
+    ball.castShadow = true;
+    state.scene.add(ball);
+    state.balls.set(userId, ball);
+
+    shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(BALL_RADIUS * 1.15, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    state.scene.add(shadow);
+    state.ballShadows.set(userId, shadow);
+  } else if (ball.userData.skinKey !== skinKey) {
+    ball.material = getBallSkinMaterial(skin, seatColor);
+    ball.userData.skinKey = skinKey;
   }
 
-  const ball = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_RADIUS, 26, 20),
-    getBallSkinMaterial(skin, seatColor),
-  );
-  ball.userData.skinKey = skinKey;
-  ball.castShadow = true;
-  state.scene.add(ball);
-  state.balls.set(userId, ball);
+  let hat = state.ballHats.get(userId) ?? null;
+  if ((hat?.userData.hatKey ?? `none:${accentHex}`) !== hatKey) {
+    if (hat) {
+      state.scene.remove(hat);
+      disposeGroup(hat);
+      state.ballHats.delete(userId);
+      hat = null;
+    }
+    if (cos.hat !== 'none') {
+      hat = buildBallHat(cos.hat, accentHex);
+      if (hat) {
+        hat.userData.hatKey = hatKey;
+        state.scene.add(hat);
+        state.ballHats.set(userId, hat);
+      }
+    }
+  }
 
-  const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_RADIUS * 1.15, 18),
-    new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    }),
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  state.scene.add(shadow);
-  state.ballShadows.set(userId, shadow);
-
-  return { ball, shadow };
+  return { ball, shadow, hat };
 }
 
 const burstTexCache = new Map<string, THREE.Texture>();

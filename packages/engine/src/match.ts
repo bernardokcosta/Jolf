@@ -272,8 +272,14 @@ export class JulfMatch {
     this.deps.changed(listChanged);
   }
 
+  /**
+   * Lê o estado atual da sala (jogadores E espectadores podem assistir sem erro).
+   */
   read(person: JulfPerson): JulfSnapshot {
-    this.touch(person);
+    const p = this.players.get(person.userId);
+    if (p && person.name && person.name !== p.name) {
+      p.name = person.name;
+    }
     return this.snapshot();
   }
 
@@ -415,7 +421,7 @@ export class JulfMatch {
 
   private setSkin(person: JulfPerson, skin: string): JulfSnapshot {
     const p = this.touch(person);
-    const clean = String(skin ?? '').trim().slice(0, 24);
+    const clean = String(skin ?? '').trim().slice(0, 96);
     if (!clean) return this.snapshot();
     if (p.skin !== clean) {
       p.skin = clean;

@@ -306,6 +306,8 @@ describe('JULF server-plugin', () => {
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
     expect(() => plugin.getState('nope', 'chan-1', 'host', {})).toThrow(/game_room_not_found/);
     expect(() => plugin.getState(roomId, 'chan-2', 'host', {})).toThrow(/game_room_not_found/);
-    expect(() => plugin.getState(roomId, 'chan-1', 'stranger', {})).toThrow(/julf_not_member/);
+    // Espectador no mesmo canal consegue ler o estado para assistir a partida sem erro.
+    const specState = plugin.getState(roomId, 'chan-1', 'stranger', {}) as { roomId: string };
+    expect(specState.roomId).toBe(roomId);
   });
 });

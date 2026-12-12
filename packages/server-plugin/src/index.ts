@@ -104,12 +104,20 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
   }
 }
 
-function resolveDisplayName(host: GameHostContext, channelId: string, userId: string): string {
+function resolvePerson(
+  host: GameHostContext,
+  channelId: string,
+  userId: string,
+): { userId: string; name: string; avatarUrl: string | null } {
   const spaceId = host.getChannelSpaceId(channelId);
-  if (!spaceId) return userId;
+  if (!spaceId) return { userId, name: userId, avatarUrl: null };
   const profile = host.getProfiles(spaceId, [userId])[userId];
-  if (!profile) return userId;
-  return profile.nickname ?? profile.displayName ?? profile.username;
+  if (!profile) return { userId, name: userId, avatarUrl: null };
+  return {
+    userId,
+    name: profile.nickname ?? profile.displayName ?? profile.username,
+    avatarUrl: profile.avatarUrl ?? null,
+  };
 }
 
 const MAX_SETTLE_ATTEMPTS = 10;
@@ -155,8 +163,8 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
   return {
     createRoom(channelId, userId) {
       const roomId = crypto.randomUUID();
-      const name = resolveDisplayName(host, channelId, userId);
-      const match = new JulfMatch(roomId, channelId, { userId, name }, {
+      const person = resolvePerson(host, channelId, userId);
+      const match = new JulfMatch(roomId, channelId, person, {
         now: () => Date.now(),
         present: (uid) => host.isUserInVoice(channelId, uid),
         changed: (roomListChanged) => host.notifyChannel(channelId, roomId, roomListChanged),
@@ -219,15 +227,13 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
 
     getState(roomId, channelId, userId) {
       const match = assertRoomChannel(roomId, channelId);
-      const name = resolveDisplayName(host, channelId, userId);
-      return match.read({ userId, name });
+      return match.read(resolvePerson(host, channelId, userId));
     },
 
     handleCommand(roomId, channelId, userId, body) {
       const match = assertRoomChannel(roomId, channelId);
       const command = parseCommand(body, host.gameId);
-      const name = resolveDisplayName(host, channelId, userId);
-      const snapshot = match.command({ userId, name }, command);
+      const snapshot = match.command(resolvePerson(host, channelId, userId), command);
       if (command.type === 'rematch') {
         settleAttempts.delete(match.roomId);
         settleGaveUp.delete(match.roomId);

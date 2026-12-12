@@ -40,6 +40,8 @@ export type JulfPhase = 'lobby' | 'playing' | 'finished';
 export interface JulfPlayer {
   userId: string;
   name: string;
+  /** URL da foto do perfil do jogador no Veyvox (quando disponível). */
+  avatarUrl?: string | null;
   /** Skin visual escolhida para a bola (ex.: 'classic', 'soccer', 'gold', 'galaxy'). */
   skin?: string;
   /** Jogador controlado por IA (bot). */
@@ -133,6 +135,7 @@ export interface JulfMatchDeps {
 export interface JulfPerson {
   userId: string;
   name: string;
+  avatarUrl?: string | null;
 }
 
 /**
@@ -219,6 +222,7 @@ export class JulfMatch {
     return {
       userId: person.userId,
       name: person.name,
+      ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
       ...(skin ? { skin } : {}),
       ...(isBot ? { isBot: true } : {}),
       left: false,
@@ -260,6 +264,9 @@ export class JulfMatch {
     const p = this.players.get(person.userId);
     if (!p) throw new JulfError('julf_not_member', 403);
     if (person.name && person.name !== p.name) p.name = person.name;
+    if (person.avatarUrl !== undefined && person.avatarUrl !== p.avatarUrl) {
+      p.avatarUrl = person.avatarUrl;
+    }
     return p;
   }
 
@@ -281,8 +288,11 @@ export class JulfMatch {
    */
   read(person: JulfPerson): JulfSnapshot {
     const p = this.players.get(person.userId);
-    if (p && person.name && person.name !== p.name) {
-      p.name = person.name;
+    if (p) {
+      if (person.name && person.name !== p.name) p.name = person.name;
+      if (person.avatarUrl !== undefined && person.avatarUrl !== p.avatarUrl) {
+        p.avatarUrl = person.avatarUrl;
+      }
     }
     return this.snapshot();
   }
@@ -372,6 +382,7 @@ export class JulfMatch {
     if (existing) {
       existing.left = false;
       existing.name = person.name || existing.name;
+      if (person.avatarUrl !== undefined) existing.avatarUrl = person.avatarUrl;
     } else {
       this.players.set(person.userId, this.freshPlayer(person));
     }

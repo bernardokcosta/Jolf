@@ -14,6 +14,34 @@ import { normalizeRoomCode } from './transport/standaloneP2P';
 
 const SEAT_HEX = ['#ffffff', '#ff5e6c', '#4da3ff', '#ffd84d', '#b26bff', '#3ddc97'];
 
+function PlayerAvatar({
+  avatarUrl,
+  seat,
+  size = 'sm',
+}: {
+  avatarUrl?: string | null;
+  seat: number;
+  size?: 'sm' | 'md';
+}) {
+  const ringColor = SEAT_HEX[Math.max(0, seat) % SEAT_HEX.length]!;
+  if (avatarUrl) {
+    return (
+      <img
+        src={avatarUrl}
+        alt=""
+        className={`${size === 'md' ? 'h-6 w-6' : 'h-5 w-5'} shrink-0 rounded-full object-cover shadow-sm`}
+        style={{ boxShadow: `0 0 0 2px ${ringColor}` }}
+      />
+    );
+  }
+  return (
+    <span
+      className={`inline-block ${size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} shrink-0 rounded-full border border-black/40 shadow-sm`}
+      style={{ backgroundColor: ringColor }}
+    />
+  );
+}
+
 function errorText(t: TranslationStrings, code: string | null): string | null {
   if (!code) return null;
   if (code.includes('not_member')) return t.error_not_member;
@@ -362,10 +390,7 @@ export function App() {
                       : 'bg-white/5 text-white/90'
                   } ${p.left ? 'opacity-40' : ''}`}
                 >
-                  <span
-                    className="inline-block h-3 w-3 shrink-0 rounded-full border border-black/40 shadow-sm"
-                    style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
-                  />
+                  <PlayerAvatar avatarUrl={p.avatarUrl} seat={seat} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
                   {p.isBot && (
                     <span className="rounded bg-sky-400/20 px-1 py-0.2 text-[9px] font-bold text-sky-200">
@@ -520,10 +545,7 @@ export function App() {
                   key={p.userId}
                   className="flex items-center gap-2.5 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm"
                 >
-                  <span
-                    className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-black/40 shadow-sm"
-                    style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
-                  />
+                  <PlayerAvatar avatarUrl={p.avatarUrl} seat={seat} size="md" />
                   <span className="flex-1 truncate font-semibold">{p.name}</span>
                   {p.userId === snapshot.hostId && (
                     <span className="rounded-md bg-accent-primary px-2 py-0.5 text-[10px] font-black text-black">
@@ -627,10 +649,7 @@ export function App() {
                     }`}
                   >
                     <span className="w-8 text-center text-base font-black">{medal}</span>
-                    <span
-                      className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-black/40"
-                      style={{ backgroundColor: SEAT_HEX[seat % SEAT_HEX.length] }}
-                    />
+                    <PlayerAvatar avatarUrl={player?.avatarUrl} seat={seat} size="md" />
                     <span className="min-w-0 flex-1 truncate font-semibold">
                       {player?.name ?? s.userId}
                     </span>

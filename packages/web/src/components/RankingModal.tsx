@@ -77,6 +77,7 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
                 entry.username ??
                 uid;
               const xp = entry.totalXp ?? entry.xp ?? 0;
+              const avatarUrl = entry.user?.avatarUrl ?? null;
               const isMe = uid === myId;
               return (
                 <li
@@ -85,7 +86,18 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
                     isMe ? 'border border-accent-primary/50 bg-accent-primary/15' : 'bg-white/5'
                   }`}
                 >
-                  <span className="w-8 font-black">{medal}</span>
+                  <span className="w-7 text-center font-black">{medal}</span>
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt=""
+                      className="h-7 w-7 shrink-0 rounded-full border border-white/20 object-cover shadow-sm"
+                    />
+                  ) : (
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-black text-white/80">
+                      {name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
                   {typeof entry.wins === 'number' && entry.wins > 0 && (
                     <span className="text-[11px] text-amber-300/90">🏆 {entry.wins}</span>

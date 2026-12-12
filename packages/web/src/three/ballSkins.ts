@@ -227,6 +227,8 @@ export const BALL_HATS: readonly BallHatMeta[] = [
   { id: 'propeller', emoji: '🚁', label: 'Hélice' },
   { id: 'cowboy', emoji: '🤠', label: 'Cowboy' },
   { id: 'viking', emoji: '⚔️', label: 'Viking' },
+  { id: 'chicken', emoji: '🐔', label: 'Galinha' },
+  { id: 'claudecode', emoji: '🦀', label: 'Claude Code' },
 ] as const;
 
 export const BALL_TRAILS: readonly BallTrailMeta[] = [
@@ -955,6 +957,93 @@ export function buildBallHat(hatId: string, accentHex: number): THREE.Group | nu
         h.position.set(side * 0.27, 0.16, 0);
         h.rotation.z = -side * 0.75;
         g.add(h);
+      }
+      break;
+    }
+    case 'chicken': {
+      // Galinha 3D fofinha em cima da bola (corpo branco, crista vermelha, bico laranja e asinhas!)
+      const white = std({ color: 0xffffff, roughness: 0.55 });
+      const red = std({ color: 0xef4444, roughness: 0.45 });
+      const orange = std({ color: 0xf97316, roughness: 0.4 });
+      const black = std({ color: 0x09090b, roughness: 0.2 });
+
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 12), white);
+      body.scale.set(0.95, 0.85, 1.25);
+      body.position.set(0, 0.11, -0.02);
+      g.add(body);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), white);
+      head.position.set(0, 0.25, 0.11);
+      g.add(head);
+
+      // Crista vermelha (3 gomos)
+      for (const [cz, cy, r] of [[0.14, 0.37, 0.042], [0.09, 0.38, 0.048], [0.04, 0.35, 0.038]] as const) {
+        const comb = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), red);
+        comb.position.set(0, cy, cz);
+        g.add(comb);
+      }
+
+      // Bico laranja + papo vermelho
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.11, 6), orange);
+      beak.rotation.x = Math.PI / 2;
+      beak.position.set(0, 0.24, 0.26);
+      g.add(beak);
+
+      const wattle = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), red);
+      wattle.position.set(0, 0.19, 0.21);
+      g.add(wattle);
+
+      // Olhinhos pretos
+      for (const sx of [-0.07, 0.07]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), black);
+        eye.position.set(sx, 0.27, 0.2);
+        g.add(eye);
+      }
+
+      // Asinhas + rabinho
+      for (const sx of [-0.17, 0.17]) {
+        const wing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), white);
+        wing.scale.set(0.45, 0.75, 1.2);
+        wing.position.set(sx, 0.12, -0.02);
+        g.add(wing);
+      }
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.16, 6), white);
+      tail.rotation.x = -0.65;
+      tail.position.set(0, 0.19, -0.22);
+      g.add(tail);
+      break;
+    }
+    case 'claudecode': {
+      // Mascote pixelado icônico do Claude Code ("Clawd" coral/terracota) sentado na bola!
+      const coral = std({ color: 0xd97757, roughness: 0.42, metalness: 0.05 });
+      const dark = std({ color: 0x18181b, roughness: 0.25 });
+
+      // Corpo retangular pixelado
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.19, 0.17), coral);
+      body.position.set(0, 0.17, 0);
+      g.add(body);
+
+      // Braços laterais pixelados
+      for (const sx of [-0.2, 0.2]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.075, 0.11), coral);
+        arm.position.set(sx, 0.17, 0);
+        g.add(arm);
+      }
+
+      // 4 perninhas pixeladas apoiadas na bola
+      for (const sx of [-0.11, -0.04, 0.04, 0.11]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.08, 0.08), coral);
+        leg.position.set(sx, 0.04, 0);
+        g.add(leg);
+      }
+
+      // Olhos pixelados pretos (frente e verso para ficar reconhecível de qualquer ângulo!)
+      for (const sz of [0.088, -0.088]) {
+        for (const sx of [-0.075, 0.075]) {
+          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.052, 0.014), dark);
+          eye.position.set(sx, 0.19, sz);
+          g.add(eye);
+        }
       }
       break;
     }

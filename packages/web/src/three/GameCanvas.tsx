@@ -332,7 +332,7 @@ export function GameCanvas() {
         otherTrajectories,
         startedAt: nowMs,
       };
-      spawnBurst(state, next.from, 'sprites/dust_puff.png', 1.6);
+      spawnBurst(state, next.from, 'sprites/dust_puff.webp', 1.6);
       playSfx('shot', useJulfStore.getState().context?.audio);
     };
 
@@ -429,10 +429,10 @@ export function GameCanvas() {
               const obEnd = ob.trajectory[ob.trajectory.length - 1];
               if (obEnd) {
                 state.ballCache.set(uid, { ...obEnd });
-                if (ob.outcome === 'water') spawnBurst(state, obEnd, 'sprites/splash.png', 2.2);
+                if (ob.outcome === 'water') spawnBurst(state, obEnd, 'sprites/splash.webp', 2.2);
                 else if (ob.outcome === 'holed') {
                   state.holedUsers.add(uid);
-                  spawnBurst(state, obEnd, 'sprites/sparkle.png', 2.6);
+                  spawnBurst(state, obEnd, 'sprites/sparkle.webp', 2.6);
                   playSfx('hole', store.context?.audio);
                 }
               }
@@ -440,10 +440,10 @@ export function GameCanvas() {
             state.anim = null;
             state.trail.visible = false;
             if (endPt && done.outcome === 'water') {
-              spawnBurst(state, endPt, 'sprites/splash.png', 2.4);
+              spawnBurst(state, endPt, 'sprites/splash.webp', 2.4);
             } else if (endPt && done.outcome === 'holed') {
               state.holedUsers.add(done.userId);
-              spawnBurst(state, endPt, 'sprites/sparkle.png', 2.8);
+              spawnBurst(state, endPt, 'sprites/sparkle.webp', 2.8);
               playSfx('hole', store.context?.audio);
             }
             // Se houver outra tacada na fila, começa no próximo ciclo.
@@ -993,7 +993,7 @@ function ensureBall(
 let cachedBallTex: THREE.Texture | null = null;
 function ballTexture(): THREE.Texture {
   if (!cachedBallTex) {
-    cachedBallTex = new THREE.TextureLoader().load('./assets/textures/ball_texture.png');
+    cachedBallTex = new THREE.TextureLoader().load('./assets/textures/ball_texture.webp');
     cachedBallTex.colorSpace = THREE.SRGBColorSpace;
   }
   return cachedBallTex;

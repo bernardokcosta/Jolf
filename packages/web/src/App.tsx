@@ -7,6 +7,7 @@ import { getLanguageDirection, normalizeLanguage } from './i18n/languages';
 import { getTranslations, type TranslationStrings } from './i18n/translations';
 import { syncBackgroundMusic, useJulfPreferences } from './stores/julfPreferences';
 import { useJulfStore } from './stores/julfStore';
+import { preloadCourseTextures } from './three/buildCourse';
 import { GameCanvas } from './three/GameCanvas';
 import { normalizeRoomCode } from './transport/standaloneP2P';
 
@@ -79,6 +80,7 @@ export function App() {
 
   useEffect(() => {
     void useJulfStore.getState().init();
+    preloadCourseTextures();
   }, []);
 
   // Sincroniza música de fundo com preferências + primeira interação do usuário

@@ -44,6 +44,37 @@ function loadTex(path: string, repeatX = 1, repeatY = 1): THREE.Texture {
   return tex;
 }
 
+const PRELOAD_PATHS = [
+  'textures/grass_tile.webp',
+  'textures/grass_tile_alt.webp',
+  'textures/sand_tile.webp',
+  'textures/ice_tile.webp',
+  'textures/water_tile.webp',
+  'textures/dirt_side.webp',
+  'textures/wood_planks.webp',
+  'textures/pastel_wall.webp',
+  'textures/stone_wall.webp',
+  'textures/bumper_texture.webp',
+  'textures/tee_mat.webp',
+  'textures/ball_texture.webp',
+  'sprites/fan_blades.webp',
+  'sprites/arrow_chevron.webp',
+  'sprites/wind_streak.webp',
+  'sprites/dust_puff.webp',
+  'sprites/splash.webp',
+  'sprites/sparkle.webp',
+] as const;
+
+let preloaded = false;
+/** Pré-carrega todas as texturas WebP (~180KB no total) ainda no lobby. */
+export function preloadCourseTextures(): void {
+  if (preloaded || typeof window === 'undefined') return;
+  preloaded = true;
+  for (const p of PRELOAD_PATHS) {
+    loadTex(p, 1, 1);
+  }
+}
+
 function stdMat(opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02, ...opts });
 }
@@ -85,7 +116,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x7be06c,
     grassB: 0x62ca59,
     skirtColor: 0x8a6443,
-    wallTex: 'textures/wood_planks.png',
+    wallTex: 'textures/wood_planks.webp',
     wallTint: 0xdeb07e,
     railCap: 0xfff4df,
     railEmissive: 0x000000,
@@ -109,7 +140,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x6fd17d,
     grassB: 0x57b86a,
     skirtColor: 0x995843,
-    wallTex: 'textures/pastel_wall.png',
+    wallTex: 'textures/pastel_wall.webp',
     wallTint: 0xffcfb8,
     railCap: 0xff8a65,
     railEmissive: 0x1a0700,
@@ -133,7 +164,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x8fe6d8,
     grassB: 0x72d1c4,
     skirtColor: 0x6b92b5,
-    wallTex: 'textures/ice_tile.png',
+    wallTex: 'textures/ice_tile.webp',
     wallTint: 0xd6f4ff,
     railCap: 0xffffff,
     railEmissive: 0x082030,
@@ -157,7 +188,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0xa4d169,
     grassB: 0x8ebd57,
     skirtColor: 0xc48a52,
-    wallTex: 'textures/sand_tile.png',
+    wallTex: 'textures/sand_tile.webp',
     wallTint: 0xf2c58a,
     railCap: 0xd97343,
     railEmissive: 0x000000,
@@ -181,7 +212,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x7ef0c4,
     grassB: 0x64dbb2,
     skirtColor: 0xd47ca8,
-    wallTex: 'textures/pastel_wall.png',
+    wallTex: 'textures/pastel_wall.webp',
     wallTint: 0xffb3d9,
     railCap: 0xfff3a1,
     railEmissive: 0x100510,
@@ -205,7 +236,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x3da888,
     grassB: 0x2f8c72,
     skirtColor: 0x333f63,
-    wallTex: 'textures/stone_wall.png',
+    wallTex: 'textures/stone_wall.webp',
     wallTint: 0x5d6d9e,
     railCap: 0x45f7d6,
     railEmissive: 0x1a7a68,
@@ -238,10 +269,10 @@ export interface CourseScene {
 }
 
 const SURFACE_TEXTURE: Record<string, string> = {
-  sand: 'textures/sand_tile.png',
-  ice: 'textures/ice_tile.png',
-  water: 'textures/water_tile.png',
-  grassAlt: 'textures/grass_tile_alt.png',
+  sand: 'textures/sand_tile.webp',
+  ice: 'textures/ice_tile.webp',
+  water: 'textures/water_tile.webp',
+  grassAlt: 'textures/grass_tile_alt.webp',
 };
 
 function patchHeightAt(hole: Hole, patchIndex: number, x: number, z: number): number {
@@ -273,7 +304,7 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   const top = new THREE.Mesh(
     topGeo,
     stdMat({
-      map: loadTex('textures/grass_tile.png', w / 4, d / 4),
+      map: loadTex('textures/grass_tile.webp', w / 4, d / 4),
       color: palette.grassA,
     }),
   );
@@ -309,7 +340,7 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   const skirt = new THREE.Mesh(
     skirtGeo,
     stdMat({
-      map: loadTex('textures/dirt_side.png', 2, 1),
+      map: loadTex('textures/dirt_side.webp', 2, 1),
       color: palette.skirtColor,
       side: THREE.DoubleSide,
     }),
@@ -464,9 +495,9 @@ export function buildCourse(hole: Hole): CourseScene {
 
   // Piso moldado por `floorRects` (campos em L, S, ilhas, bifurcações) com grama xadrez suave!
   const floorRects = hole.floorRects && hole.floorRects.length > 0 ? hole.floorRects : [hole.bounds];
-  const grassTexA = loadTex('textures/grass_tile.png', 1, 1);
-  const grassTexB = loadTex('textures/grass_tile_alt.png', 1, 1);
-  const dirtTexSide = loadTex('textures/dirt_side.png', 1, 1);
+  const grassTexA = loadTex('textures/grass_tile.webp', 1, 1);
+  const grassTexB = loadTex('textures/grass_tile_alt.webp', 1, 1);
+  const dirtTexSide = loadTex('textures/dirt_side.webp', 1, 1);
   const matGrassA = stdMat({ map: grassTexA, color: palette.grassA, roughness: 0.88 });
   const matGrassB = stdMat({ map: grassTexB, color: palette.grassB, roughness: 0.88 });
   const matSkirt = stdMat({ map: dirtTexSide, color: palette.skirtColor, roughness: 0.95 });
@@ -535,7 +566,7 @@ export function buildCourse(hole: Hole): CourseScene {
     }
 
     if (basinCells.length > 0) {
-      const lakeTex = loadTex('textures/water_tile.png', 1, 1);
+      const lakeTex = loadTex('textures/water_tile.webp', 1, 1);
       waterTextures.push(lakeTex);
       const waterMat = stdMat({
         map: lakeTex,
@@ -576,7 +607,7 @@ export function buildCourse(hole: Hole): CourseScene {
     const zcx = (zone.rect.minX + zone.rect.maxX) / 2;
     const zcz = (zone.rect.minZ + zone.rect.maxZ) / 2;
     const zy = heightAt(hole, zcx, zcz);
-    const texPath = SURFACE_TEXTURE[zone.surface] ?? 'textures/grass_tile.png';
+    const texPath = SURFACE_TEXTURE[zone.surface] ?? 'textures/grass_tile.webp';
     const tex = loadTex(texPath, Math.max(1, zw / 3.5), Math.max(1, zd / 3.5));
     if (zone.surface === 'water') waterTextures.push(tex);
     const mesh = new THREE.Mesh(
@@ -715,7 +746,7 @@ export function buildCourse(hole: Hole): CourseScene {
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
       [
-        stdMat({ map: loadTex('textures/bumper_texture.png', 2, 1), roughness: 0.35 }),
+        stdMat({ map: loadTex('textures/bumper_texture.webp', 2, 1), roughness: 0.35 }),
         stdMat({ color: 0xff4757, roughness: 0.35, emissive: palette.isNight ? 0x440810 : 0x000000 }),
         stdMat({ color: 0xff4757, roughness: 0.4 }),
       ],
@@ -767,7 +798,7 @@ export function buildCourse(hole: Hole): CourseScene {
     const bladeMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1.25, 1.25),
       stdMat({
-        map: loadTex('sprites/fan_blades.png'),
+        map: loadTex('sprites/fan_blades.webp'),
         transparent: true,
         alphaTest: 0.3,
         side: THREE.DoubleSide,
@@ -783,7 +814,7 @@ export function buildCourse(hole: Hole): CourseScene {
     const arrow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.05, 1.05),
       new THREE.MeshBasicMaterial({
-        map: loadTex('sprites/arrow_chevron.png'),
+        map: loadTex('sprites/arrow_chevron.webp'),
         transparent: true,
         opacity: 0.85,
         depthWrite: false,
@@ -800,7 +831,7 @@ export function buildCourse(hole: Hole): CourseScene {
       const streak = new THREE.Mesh(
         new THREE.PlaneGeometry(1.9, 0.42),
         new THREE.MeshBasicMaterial({
-          map: loadTex('sprites/wind_streak.png'),
+          map: loadTex('sprites/wind_streak.webp'),
           transparent: true,
           opacity: 0.72,
           depthWrite: false,
@@ -917,7 +948,7 @@ export function buildCourse(hole: Hole): CourseScene {
     const teeY = heightAt(hole, hole.tee.x, hole.tee.z);
     const mat = new THREE.Mesh(
       new THREE.BoxGeometry(1.7, 0.04, 1.2),
-      stdMat({ map: loadTex('textures/tee_mat.png', 1, 1), roughness: 0.75 }),
+      stdMat({ map: loadTex('textures/tee_mat.webp', 1, 1), roughness: 0.75 }),
     );
     mat.position.set(hole.tee.x, teeY + 0.02, hole.tee.z);
     mat.receiveShadow = true;

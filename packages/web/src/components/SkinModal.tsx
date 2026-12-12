@@ -10,6 +10,16 @@ import {
   parseBallCosmetics,
   type BallCosmetics,
 } from '../three/ballSkins';
+import {
+  HatIcon,
+  IconCheck,
+  IconCrown,
+  IconDroplet,
+  IconPalette,
+  IconShuffle,
+  IconSparkles,
+  IconX,
+} from './Icons';
 
 interface SkinModalProps {
   t: TranslationStrings;
@@ -66,23 +76,25 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
         {/* Header */}
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-lg font-black tracking-wide">
-            <span>🎨</span>
+            <IconPalette className="h-5 w-5 text-accent-primary" />
             <span>{t.skins}</span>
           </h2>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={randomize}
-              className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold transition hover:bg-white/20"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold transition hover:bg-white/20"
             >
-              🎲 Aleatório
+              <IconShuffle className="h-3.5 w-3.5" />
+              <span>Aleatório</span>
             </button>
             <button
               type="button"
-              className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20"
+              aria-label={t.close}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20"
               onClick={onClose}
             >
-              ✕
+              <IconX className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -98,9 +110,9 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
             {/* Ball preview */}
             <div className="relative z-10 flex flex-col items-center">
               {activeHat.id !== 'none' && (
-                <span className="-mb-2.5 text-xl drop-shadow-[0_2px_4px_rgba(0,0,0,0.7)]">
-                  {activeHat.emoji}
-                </span>
+                <div className="-mb-2.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]">
+                  <HatIcon id={activeHat.id} className="h-7 w-7" />
+                </div>
               )}
               <div
                 className="relative flex h-12 w-12 items-center justify-center rounded-full shadow-[inset_-4px_-6px_12px_rgba(0,0,0,0.45),0_4px_12px_rgba(0,0,0,0.5)]"
@@ -121,13 +133,24 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
 
           <div className="min-w-0 flex-1 text-xs">
             <div className="truncate text-sm font-black text-white">{activeSkin.label}</div>
-            <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-white/80">
-              <span className="rounded-md bg-white/10 px-2 py-0.5">{activeColor.label}</span>
-              <span className="rounded-md bg-white/10 px-2 py-0.5">
-                {activeHat.emoji} {activeHat.label}
+            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-white/80">
+              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-white/30"
+                  style={{ background: activeColor.css }}
+                />
+                {activeColor.label}
               </span>
-              <span className="rounded-md bg-white/10 px-2 py-0.5">
-                {activeTrail.emoji} {activeTrail.label}
+              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
+                <HatIcon id={activeHat.id} className="h-3.5 w-3.5" />
+                {activeHat.label}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
+                <span
+                  className="h-2 w-4 rounded-full"
+                  style={{ background: activeTrail.previewCss }}
+                />
+                {activeTrail.label}
               </span>
             </div>
           </div>
@@ -137,23 +160,24 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
         <div className="mb-3 grid grid-cols-4 gap-1.5 rounded-2xl bg-white/5 p-1">
           {(
             [
-              ['skin', '🎨 Estampa'],
-              ['color', '🌈 Cor'],
-              ['hat', '👑 Chapéu'],
-              ['trail', '✨ Rastro'],
+              ['skin', 'Estampa', IconPalette],
+              ['color', 'Cor', IconDroplet],
+              ['hat', 'Chapéu', IconCrown],
+              ['trail', 'Rastro', IconSparkles],
             ] as const
-          ).map(([id, label]) => (
+          ).map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`rounded-xl py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-bold transition ${
                 tab === id
                   ? 'bg-accent-primary text-black shadow'
                   : 'text-white/75 hover:bg-white/10 hover:text-white'
               }`}
             >
-              {label}
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -194,8 +218,8 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                       {skin.label}
                     </span>
                     {active && (
-                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-[10px] font-black text-black">
-                        ✓
+                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-black">
+                        <IconCheck className="h-2.5 w-2.5" />
                       </span>
                     )}
                   </button>
@@ -228,8 +252,8 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                       {c.label}
                     </span>
                     {active && (
-                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-[10px] font-black text-black">
-                        ✓
+                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-black">
+                        <IconCheck className="h-2.5 w-2.5" />
                       </span>
                     )}
                   </button>
@@ -239,7 +263,7 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
           )}
 
           {tab === 'hat' && (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {BALL_HATS.map((hat) => {
                 const active = cos.hat === hat.id;
                 return (
@@ -254,13 +278,13 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                         : 'border border-white/10 bg-white/5 hover:border-white/25 hover:bg-white/10'
                     }`}
                   >
-                    <span className="text-2xl leading-none">{hat.emoji}</span>
+                    <HatIcon id={hat.id} className="h-9 w-9 text-white/90" />
                     <span className="w-full truncate text-[11px] font-bold text-white/95">
                       {hat.label}
                     </span>
                     {active && (
-                      <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-[10px] font-black text-black">
-                        ✓
+                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-black">
+                        <IconCheck className="h-2.5 w-2.5" />
                       </span>
                     )}
                   </button>
@@ -290,11 +314,11 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                       style={{ background: tr.previewCss }}
                     />
                     <span className="w-full truncate text-[11px] font-bold text-white/95">
-                      {tr.emoji} {tr.label}
+                      {tr.label}
                     </span>
                     {active && (
-                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-[10px] font-black text-black">
-                        ✓
+                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-primary text-black">
+                        <IconCheck className="h-2.5 w-2.5" />
                       </span>
                     )}
                   </button>

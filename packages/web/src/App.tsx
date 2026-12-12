@@ -1,5 +1,16 @@
 import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JULF_MAX_PLAYERS } from '@julf/engine';
 import { useEffect, useMemo, useState } from 'react';
+import {
+  IconCheck,
+  IconCrosshair,
+  IconEye,
+  IconMap,
+  IconPalette,
+  IconSettings,
+  IconTrophy,
+  IconX,
+  RankBadge,
+} from './components/Icons';
 import { RankingModal } from './components/RankingModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SkinModal } from './components/SkinModal';
@@ -83,6 +94,7 @@ export function App() {
   const dir = useMemo(() => getLanguageDirection(effectiveLang), [effectiveLang]);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
   const [shotToast, setShotToast] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -111,6 +123,13 @@ export function App() {
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
   }, []);
+
+  // Compensa diferença de relógio (clock skew) entre o PC do jogador e o servidor Veyvox!
+  useEffect(() => {
+    if (snapshot?.serverNow !== undefined) {
+      setClockOffsetMs(snapshot.serverNow - Date.now());
+    }
+  }, [snapshot?.revision, snapshot?.serverNow]);
 
   useEffect(() => {
     document.documentElement.lang = effectiveLang;
@@ -289,7 +308,7 @@ export function App() {
                           : 'bg-white/10 text-white/45'
                     }`}
                   >
-                    {done ? '✓' : n}
+                    {done ? <IconCheck className="h-3.5 w-3.5" /> : n}
                   </span>
                 );
               })}
@@ -302,38 +321,50 @@ export function App() {
           {snapshot && snapshot.phase === 'playing' && (
             <button
               type="button"
-              className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+              className="glass inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-white/15"
               onClick={toggleCameraMode}
             >
-              {cameraMode === 'follow' ? `🗺 ${t.camOverview}` : `🎯 ${t.camFollow}`}
+              {cameraMode === 'follow' ? (
+                <>
+                  <IconMap className="h-3.5 w-3.5" />
+                  <span>{t.camOverview}</span>
+                </>
+              ) : (
+                <>
+                  <IconCrosshair className="h-3.5 w-3.5" />
+                  <span>{t.camFollow}</span>
+                </>
+              )}
             </button>
           )}
           {canViewRanking && (
             <button
               type="button"
               aria-label={t.ranking}
-              className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+              title={t.ranking}
+              className="glass inline-flex h-8 w-8 items-center justify-center rounded-xl text-amber-300 shadow transition hover:bg-white/15"
               onClick={() => setRankingOpen(true)}
             >
-              🏆
+              <IconTrophy className="h-4 w-4" />
             </button>
           )}
           <button
             type="button"
             aria-label={t.skins}
             title={t.skins}
-            className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+            className="glass inline-flex h-8 w-8 items-center justify-center rounded-xl text-accent-primary shadow transition hover:bg-white/15"
             onClick={() => setSkinsOpen(true)}
           >
-            🎨
+            <IconPalette className="h-4 w-4" />
           </button>
           <button
             type="button"
             aria-label={t.settings}
-            className="glass rounded-xl px-2.5 py-2 text-xs font-bold shadow transition hover:bg-white/15"
+            title={t.settings}
+            className="glass inline-flex h-8 w-8 items-center justify-center rounded-xl text-white/90 shadow transition hover:bg-white/15"
             onClick={() => setSettingsOpen(true)}
           >
-            ⚙
+            <IconSettings className="h-4 w-4" />
           </button>
           {isVeyvox && (
             <button
@@ -468,27 +499,35 @@ export function App() {
                 : 'glass text-white'
             }`}
           >
-            {myTurn
-              ? t.yourTurn
-              : !myInRoom
-                ? `👁 ${t.waitTurn} ${currentPlayerName}…`
-                : `${t.waitTurn} ${currentPlayerName}…`}
-            {snapshot.turnDeadlineAt && (
-              <span
-                className={`ml-1.5 font-mono ${
-                  snapshot.turnDeadlineAt - nowMs < 10_000
-                    ? myTurn
-                      ? 'text-red-900'
-                      : 'text-rose-400'
-                    : 'opacity-80'
-                }`}
-              >
-                {Math.floor(Math.max(0, snapshot.turnDeadlineAt - nowMs) / 1000 / 60)}:
-                {String(
-                  Math.floor((Math.max(0, snapshot.turnDeadlineAt - nowMs) / 1000) % 60),
-                ).padStart(2, '0')}
+            {myTurn ? (
+              t.yourTurn
+            ) : !myInRoom ? (
+              <span className="inline-flex items-center gap-1.5">
+                <IconEye className="h-3.5 w-3.5 text-accent-primary" />
+                <span>
+                  {t.waitTurn} {currentPlayerName}…
+                </span>
               </span>
+            ) : (
+              `${t.waitTurn} ${currentPlayerName}…`
             )}
+            {snapshot.turnDeadlineAt && (() => {
+              const remainingMs = Math.max(0, snapshot.turnDeadlineAt - (nowMs + clockOffsetMs));
+              return (
+                <span
+                  className={`ml-2 font-mono ${
+                    remainingMs < 10_000
+                      ? myTurn
+                        ? 'text-red-900'
+                        : 'text-rose-400'
+                      : 'opacity-80'
+                  }`}
+                >
+                  {Math.floor(remainingMs / 1000 / 60)}:
+                  {String(Math.floor((remainingMs / 1000) % 60)).padStart(2, '0')}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="glass hidden rounded-full px-3.5 py-1 text-[11px] text-white/75 sm:block">
@@ -562,10 +601,10 @@ export function App() {
                           type="button"
                           disabled={pending}
                           aria-label={t.removeBot}
-                          className="rounded-lg bg-white/10 px-2 py-0.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/30 disabled:opacity-40"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-rose-300 transition hover:bg-rose-500/30 disabled:opacity-40"
                           onClick={() => void command({ type: 'removeBot', botId: p.userId })}
                         >
-                          ×
+                          <IconX className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </>
@@ -577,10 +616,11 @@ export function App() {
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                className="flex-1 rounded-xl border border-white/15 bg-white/8 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15"
                 onClick={() => setSkinsOpen(true)}
               >
-                🎨 {t.skins}
+                <IconPalette className="h-4 w-4 text-accent-primary" />
+                <span>{t.skins}</span>
               </button>
               {canAddBot && (
                 <button
@@ -621,7 +661,9 @@ export function App() {
             className="glass-strong w-full max-w-md rounded-3xl p-6 shadow-2xl"
           >
             <div className="text-center">
-              <div className="mb-1 text-4xl">🏆</div>
+              <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-300/35">
+                <IconTrophy className="h-6 w-6" />
+              </div>
               <h2 className="text-2xl font-black tracking-wide">{t.finished}</h2>
               {winnerName && (
                 <p className="mt-1 text-sm text-accent-primary">
@@ -637,8 +679,6 @@ export function App() {
               {standings.map((s) => {
                 const player = snapshot.players.find((p) => p.userId === s.userId);
                 const seat = snapshot.players.findIndex((p) => p.userId === s.userId);
-                const medal =
-                  s.place === 1 ? '🥇' : s.place === 2 ? '🥈' : s.place === 3 ? '🥉' : (s.place ?? '—');
                 return (
                   <li
                     key={s.userId}
@@ -648,7 +688,7 @@ export function App() {
                         : 'bg-white/8'
                     }`}
                   >
-                    <span className="w-8 text-center text-base font-black">{medal}</span>
+                    <RankBadge rank={s.place} />
                     <PlayerAvatar avatarUrl={player?.avatarUrl} seat={seat} size="md" />
                     <span className="min-w-0 flex-1 truncate font-semibold">
                       {player?.name ?? s.userId}
@@ -680,10 +720,11 @@ export function App() {
               {canViewRanking && (
                 <button
                   type="button"
-                  className="flex-1 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/25"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/25"
                   onClick={() => setRankingOpen(true)}
                 >
-                  🏆 {t.ranking}
+                  <IconTrophy className="h-4 w-4 text-amber-300" />
+                  <span>{t.ranking}</span>
                 </button>
               )}
               {(context?.mode === 'local' || context?.mode === 'standalone') && (

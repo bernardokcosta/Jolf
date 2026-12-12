@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
 import { useJulfStore } from '../stores/julfStore';
 import type { JulfRankingPage } from '../transport/types';
+import { IconTrophy, IconX, RankBadge } from './Icons';
 
 interface RankingModalProps {
   t: TranslationStrings;
@@ -48,13 +49,17 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-black tracking-wide">🏆 {t.ranking}</h2>
+          <h2 className="flex items-center gap-2 text-lg font-black tracking-wide">
+            <IconTrophy className="h-5 w-5 text-amber-300" />
+            <span>{t.ranking}</span>
+          </h2>
           <button
             type="button"
-            className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20"
+            aria-label={t.close}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20"
             onClick={onClose}
           >
-            ✕
+            <IconX className="h-4 w-4" />
           </button>
         </div>
 
@@ -66,8 +71,6 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
           <ul className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
             {page.entries.map((entry, idx) => {
               const rank = entry.rank ?? idx + 1;
-              const medal =
-                rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
               const uid = entry.user?.id ?? entry.userId ?? String(idx);
               const name =
                 entry.nickname ??
@@ -86,7 +89,7 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
                     isMe ? 'border border-accent-primary/50 bg-accent-primary/15' : 'bg-white/5'
                   }`}
                 >
-                  <span className="w-7 text-center font-black">{medal}</span>
+                  <RankBadge rank={rank} />
                   {avatarUrl ? (
                     <img
                       src={avatarUrl}
@@ -100,7 +103,10 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
                   )}
                   <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
                   {typeof entry.wins === 'number' && entry.wins > 0 && (
-                    <span className="text-[11px] text-amber-300/90">🏆 {entry.wins}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300/90">
+                      <IconTrophy className="h-3 w-3" />
+                      <span>{entry.wins}</span>
+                    </span>
                   )}
                   <span className="font-mono text-xs font-bold text-accent-primary">
                     {xp} XP

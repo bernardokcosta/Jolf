@@ -1,6 +1,7 @@
 import { availableLanguages, type SupportedLanguage } from '../i18n/languages';
 import type { TranslationStrings } from '../i18n/translations';
 import { playSfx, useJulfPreferences } from '../stores/julfPreferences';
+import { IconMusic, IconSettings, IconVolume, IconX } from './Icons';
 
 interface SettingsModalProps {
   t: TranslationStrings;
@@ -32,13 +33,17 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-black tracking-wide">{t.settings}</h2>
+          <h2 className="flex items-center gap-2 text-lg font-black tracking-wide">
+            <IconSettings className="h-5 w-5 text-accent-primary" />
+            <span>{t.settings}</span>
+          </h2>
           <button
             type="button"
-            className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold hover:bg-white/20"
+            aria-label={t.close}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20"
             onClick={onClose}
           >
-            ✕
+            <IconX className="h-4 w-4" />
           </button>
         </div>
 
@@ -66,7 +71,10 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
           {/* Música de fundo */}
           <div className="rounded-2xl bg-white/5 p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-bold">🎵 {t.music}</span>
+              <span className="inline-flex items-center gap-2 text-sm font-bold">
+                <IconMusic className="h-4 w-4 text-accent-primary" />
+                <span>{t.music}</span>
+              </span>
               <button
                 type="button"
                 aria-pressed={musicEnabled}
@@ -101,7 +109,10 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
           {/* Efeitos sonoros */}
           <div className="rounded-2xl bg-white/5 p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-bold">🔊 {t.sfx}</span>
+              <span className="inline-flex items-center gap-2 text-sm font-bold">
+                <IconVolume className="h-4 w-4 text-accent-primary" />
+                <span>{t.sfx}</span>
+              </span>
               <button
                 type="button"
                 aria-pressed={sfxEnabled}

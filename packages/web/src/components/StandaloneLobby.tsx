@@ -8,6 +8,7 @@ import {
 import { getTranslations } from '../i18n/translations';
 import { useJulfPreferences } from '../stores/julfPreferences';
 import { normalizeRoomCode } from '../transport/standaloneP2P';
+import { IconPalette, IconSettings } from './Icons';
 
 export interface StandaloneLobbyProps {
   initialRoomCode: string;
@@ -74,16 +75,16 @@ export function StandaloneLobby({
           onClick={onOpenSkins}
           className="glass flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition hover:bg-white/15"
         >
-          <span>🎨</span>
+          <IconPalette className="h-4 w-4 text-accent-primary" />
           <span className="hidden sm:inline">{t.skins}</span>
         </button>
         <button
           type="button"
           aria-label={t.settings}
           onClick={onOpenSettings}
-          className="glass flex h-9 w-9 items-center justify-center rounded-xl text-sm transition hover:bg-white/15"
+          className="glass flex h-9 w-9 items-center justify-center rounded-xl text-white/90 transition hover:bg-white/15"
         >
-          ⚙
+          <IconSettings className="h-4 w-4" />
         </button>
         <div className="w-40 sm:w-52">
           <select

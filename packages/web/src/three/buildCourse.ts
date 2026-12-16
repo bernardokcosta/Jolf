@@ -10,6 +10,7 @@ import {
   type Sweeper,
 } from '@jolf/engine';
 import * as THREE from 'three';
+import { getPbrTextureSet, preloadPbrTextures, type PbrSurfaceId } from './proceduralTextures';
 
 /**
  * Constrói a cena 3D de um buraco a partir dos dados da engine.
@@ -46,19 +47,7 @@ function loadTex(path: string, repeatX = 1, repeatY = 1): THREE.Texture {
   return tex;
 }
 
-const PRELOAD_PATHS = [
-  'textures/grass_tile.webp',
-  'textures/grass_tile_alt.webp',
-  'textures/sand_tile.webp',
-  'textures/ice_tile.webp',
-  'textures/water_tile.webp',
-  'textures/dirt_side.webp',
-  'textures/wood_planks.webp',
-  'textures/pastel_wall.webp',
-  'textures/stone_wall.webp',
-  'textures/bumper_texture.webp',
-  'textures/tee_mat.webp',
-  'textures/ball_texture.webp',
+const PRELOAD_SPRITES = [
   'sprites/fan_blades.webp',
   'sprites/arrow_chevron.webp',
   'sprites/wind_streak.webp',
@@ -68,17 +57,64 @@ const PRELOAD_PATHS = [
 ] as const;
 
 let preloaded = false;
-/** Pré-carrega todas as texturas WebP (~180KB no total) ainda no lobby. */
+/** Pré-carrega sprites leves (~40KB) e pré-gera as texturas PBR procedurais (0KB de rede). */
 export function preloadCourseTextures(): void {
   if (preloaded || typeof window === 'undefined') return;
   preloaded = true;
-  for (const p of PRELOAD_PATHS) {
+  for (const p of PRELOAD_SPRITES) {
     loadTex(p, 1, 1);
   }
+  preloadPbrTextures();
 }
 
 function stdMat(opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02, ...opts });
+}
+
+function pbrStdMat(
+  surface: PbrSurfaceId,
+  repeatX: number,
+  repeatY: number,
+  normalScale: number,
+  opts: THREE.MeshStandardMaterialParameters,
+): THREE.MeshStandardMaterial {
+  const pbr = getPbrTextureSet(surface, repeatX, repeatY);
+  return new THREE.MeshStandardMaterial({
+    roughness: 1.0,
+    metalness: 0.02,
+    ...(pbr
+      ? {
+          map: pbr.map,
+          normalMap: pbr.normalMap,
+          normalScale: new THREE.Vector2(normalScale, normalScale),
+          roughnessMap: pbr.roughnessMap,
+        }
+      : {}),
+    ...opts,
+  });
+}
+
+function pbrPhysMat(
+  surface: PbrSurfaceId,
+  repeatX: number,
+  repeatY: number,
+  normalScale: number,
+  opts: THREE.MeshPhysicalMaterialParameters,
+): THREE.MeshPhysicalMaterial {
+  const pbr = getPbrTextureSet(surface, repeatX, repeatY);
+  return new THREE.MeshPhysicalMaterial({
+    roughness: 1.0,
+    metalness: 0.04,
+    ...(pbr
+      ? {
+          map: pbr.map,
+          normalMap: pbr.normalMap,
+          normalScale: new THREE.Vector2(normalScale, normalScale),
+          roughnessMap: pbr.roughnessMap,
+        }
+      : {}),
+    ...opts,
+  });
 }
 
 export interface ThemePalette {
@@ -92,7 +128,7 @@ export interface ThemePalette {
   grassA: number;
   grassB: number;
   skirtColor: number;
-  wallTex: string;
+  wallSurface: PbrSurfaceId;
   wallTint: number;
   railCap: number;
   railEmissive: number;
@@ -118,7 +154,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x7be06c,
     grassB: 0x62ca59,
     skirtColor: 0x8a6443,
-    wallTex: 'textures/wood_planks.webp',
+    wallSurface: 'woodPlanks',
     wallTint: 0xdeb07e,
     railCap: 0xfff4df,
     railEmissive: 0x000000,
@@ -142,7 +178,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x6fd17d,
     grassB: 0x57b86a,
     skirtColor: 0x995843,
-    wallTex: 'textures/pastel_wall.webp',
+    wallSurface: 'pastelWall',
     wallTint: 0xffcfb8,
     railCap: 0xff8a65,
     railEmissive: 0x1a0700,
@@ -166,7 +202,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x8fe6d8,
     grassB: 0x72d1c4,
     skirtColor: 0x6b92b5,
-    wallTex: 'textures/ice_tile.webp',
+    wallSurface: 'ice',
     wallTint: 0xd6f4ff,
     railCap: 0xffffff,
     railEmissive: 0x082030,
@@ -190,7 +226,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0xa4d169,
     grassB: 0x8ebd57,
     skirtColor: 0xc48a52,
-    wallTex: 'textures/sand_tile.webp',
+    wallSurface: 'sand',
     wallTint: 0xf2c58a,
     railCap: 0xd97343,
     railEmissive: 0x000000,
@@ -214,7 +250,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x7ef0c4,
     grassB: 0x64dbb2,
     skirtColor: 0xd47ca8,
-    wallTex: 'textures/pastel_wall.webp',
+    wallSurface: 'pastelWall',
     wallTint: 0xffb3d9,
     railCap: 0xfff3a1,
     railEmissive: 0x100510,
@@ -238,7 +274,7 @@ export const THEME_PALETTES: Record<HoleTheme, ThemePalette> = {
     grassA: 0x45bd99,
     grassB: 0x359e80,
     skirtColor: 0x333f63,
-    wallTex: 'textures/stone_wall.webp',
+    wallSurface: 'stoneWall',
     wallTint: 0x5d6d9e,
     railCap: 0x45f7d6,
     railEmissive: 0x1a7a68,
@@ -270,6 +306,8 @@ export interface CourseScene {
   boostTextures: THREE.Texture[];
   /** Texturas de água (animar offset). */
   waterTextures: THREE.Texture[];
+  /** Normal maps de água (animar em contra-fluxo para ondulação realista). */
+  waterNormalTextures: THREE.Texture[];
   /** Faixas de vento decorativas por zona de ventilador. */
   windStreaks: { mesh: THREE.Mesh; rect: Rect; dir: { x: number; z: number }; offset: number }[];
   /** Grupo da bandeira pivoteado no mastro (posição fixa na borda do cup). */
@@ -440,11 +478,11 @@ function buildBarrierStripeTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-const SURFACE_TEXTURE: Record<string, string> = {
-  sand: 'textures/sand_tile.webp',
-  ice: 'textures/ice_tile.webp',
-  water: 'textures/water_tile.webp',
-  grassAlt: 'textures/grass_tile_alt.webp',
+const SURFACE_PBR: Record<string, PbrSurfaceId> = {
+  sand: 'sand',
+  ice: 'ice',
+  water: 'water',
+  grassAlt: 'grassB',
 };
 
 function patchHeightAt(hole: Hole, patchIndex: number, x: number, z: number): number {
@@ -475,9 +513,10 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   topGeo.computeVertexNormals();
   const top = new THREE.Mesh(
     topGeo,
-    stdMat({
-      map: loadTex('textures/grass_tile.webp', w / 4, d / 4),
+    pbrStdMat('grassA', Math.max(2, w / 2), Math.max(2, d / 2), 0.28, {
       color: palette.grassA,
+      metalness: 0,
+      envMapIntensity: 0.22,
     }),
   );
   top.position.set(cx, 0, cz);
@@ -511,9 +550,10 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   skirtGeo.computeVertexNormals();
   const skirt = new THREE.Mesh(
     skirtGeo,
-    stdMat({
-      map: loadTex('textures/dirt_side.webp', 2, 1),
+    pbrStdMat('dirtSide', 2, 1, 0.55, {
       color: palette.skirtColor,
+      metalness: 0,
+      envMapIntensity: 0.22,
       side: THREE.DoubleSide,
     }),
   );
@@ -523,12 +563,12 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   return group;
 }
 
-/** Árvore pinheiro 3D low-poly estilizada. */
+/** Árvore pinheiro 3D low-poly estilizada com casca e folhagem PBR. */
 function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14 * scale, 0.2 * scale, 0.9 * scale, 7),
-    stdMat({ color: palette.trunkColor, roughness: 0.95 }),
+    new THREE.CylinderGeometry(0.14 * scale, 0.2 * scale, 0.9 * scale, 8),
+    pbrStdMat('bark', 1, 1, 0.9, { color: palette.trunkColor }),
   );
   trunk.position.y = 0.45 * scale;
   trunk.castShadow = true;
@@ -541,8 +581,8 @@ function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
   ];
   for (const l of layers) {
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(l.r * scale, l.h * scale, 7),
-      stdMat({ color: l.color, roughness: 0.85, flatShading: true }),
+      new THREE.ConeGeometry(l.r * scale, l.h * scale, 8),
+      pbrStdMat('foliage', 2, 2, 0.55, { color: l.color }),
     );
     cone.position.y = l.y * scale;
     cone.castShadow = true;
@@ -552,20 +592,20 @@ function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
   return g;
 }
 
-/** Árvore de copa redonda 3D low-poly estilizada. */
+/** Árvore de copa redonda 3D estilizada com casca e folhagem PBR. */
 function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14 * scale, 0.22 * scale, 1.1 * scale, 7),
-    stdMat({ color: palette.trunkColor, roughness: 0.95 }),
+    new THREE.CylinderGeometry(0.14 * scale, 0.22 * scale, 1.1 * scale, 8),
+    pbrStdMat('bark', 1, 1, 0.9, { color: palette.trunkColor }),
   );
   trunk.position.y = 0.55 * scale;
   trunk.castShadow = true;
   g.add(trunk);
 
   const crown = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.95 * scale, 0),
-    stdMat({ color: palette.treeSecondary, roughness: 0.82, flatShading: true }),
+    new THREE.DodecahedronGeometry(0.95 * scale, 1),
+    pbrStdMat('foliage', 2, 2, 0.6, { color: palette.treeSecondary }),
   );
   crown.position.y = 1.65 * scale;
   crown.castShadow = true;
@@ -573,8 +613,8 @@ function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
   g.add(crown);
 
   const puff = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.62 * scale, 0),
-    stdMat({ color: palette.treePrimary, roughness: 0.85, flatShading: true }),
+    new THREE.DodecahedronGeometry(0.62 * scale, 1),
+    pbrStdMat('foliage', 1.5, 1.5, 0.6, { color: palette.treePrimary }),
   );
   puff.position.set(0.45 * scale, 1.35 * scale, 0.3 * scale);
   puff.castShadow = true;
@@ -582,11 +622,11 @@ function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
   return g;
 }
 
-/** Pedra estilizada 3D low-poly. */
+/** Pedra estilizada 3D com relevo mineral PBR. */
 function buildRock(palette: ThemePalette, scale: number): THREE.Mesh {
   const rock = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.55 * scale, 0),
-    stdMat({ color: palette.rockColor, roughness: 0.92, flatShading: true }),
+    new THREE.DodecahedronGeometry(0.55 * scale, 1),
+    pbrStdMat('rock', 1.5, 1.5, 1.0, { color: palette.rockColor }),
   );
   rock.scale.set(1.2, 0.72, 0.95);
   rock.position.y = 0.3 * scale;
@@ -703,6 +743,7 @@ export function buildCourse(hole: Hole): CourseScene {
   const magnetRings: CourseScene['magnetRings'] = [];
   const boostTextures: THREE.Texture[] = [];
   const waterTextures: THREE.Texture[] = [];
+  const waterNormalTextures: THREE.Texture[] = [];
   const windStreaks: CourseScene['windStreaks'] = [];
   const windmillSails: THREE.Group[] = [];
   const floatingPylons: THREE.Object3D[] = [];
@@ -719,15 +760,29 @@ export function buildCourse(hole: Hole): CourseScene {
   skyDome.position.set(bcx, 0, bcz);
   group.add(skyDome);
 
-  // Piso moldado por `floorRects` (campos em L, S, ilhas, bifurcações) com grama xadrez suave!
+  // Piso moldado por `floorRects` (campos em L, S, ilhas, bifurcações) com grama PBR aveludada!
   const floorRects = hole.floorRects && hole.floorRects.length > 0 ? hole.floorRects : [hole.bounds];
-  const grassTexA = loadTex('textures/grass_tile.webp', 1, 1);
-  const grassTexB = loadTex('textures/grass_tile_alt.webp', 1, 1);
-  const dirtTexSide = loadTex('textures/dirt_side.webp', 1, 1);
-  const matGrassA = stdMat({ map: grassTexA, color: palette.grassA, roughness: 0.88 });
-  const matGrassB = stdMat({ map: grassTexB, color: palette.grassB, roughness: 0.88 });
-  const matSkirt = stdMat({ map: dirtTexSide, color: palette.skirtColor, roughness: 0.95 });
-  const matBottom = stdMat({ color: 0x3b2c1e, roughness: 1 });
+  const matGrassA = pbrStdMat('grassA', 2, 2, 0.28, {
+    color: palette.grassA,
+    metalness: 0,
+    envMapIntensity: 0.22,
+  });
+  const matGrassB = pbrStdMat('grassB', 2, 2, 0.28, {
+    color: palette.grassB,
+    metalness: 0,
+    envMapIntensity: 0.22,
+  });
+  const matSkirt = pbrStdMat('dirtSide', 1, 1, 0.55, {
+    color: palette.skirtColor,
+    metalness: 0,
+    envMapIntensity: 0.22,
+  });
+  const matBottom = stdMat({ color: 0x3b2c1e, roughness: 1, metalness: 0, envMapIntensity: 0.15 });
+  const matUnder = pbrStdMat('rock', 1, 1, 0.55, {
+    color: palette.skirtColor,
+    metalness: 0,
+    envMapIntensity: 0.22,
+  });
 
   const SLAB_H = 1.6;
   for (const r of floorRects) {
@@ -750,7 +805,7 @@ export function buildCourse(hole: Hole): CourseScene {
     // Base rochosa embaixo da ilha para dar visual flutuante limpo.
     const under = new THREE.Mesh(
       new THREE.BoxGeometry(rw * 0.84, 0.85, rd * 0.84),
-      stdMat({ color: palette.skirtColor, roughness: 0.98 }),
+      matUnder,
     );
     under.position.set(rcx, -SLAB_H - 0.425, rcz);
     group.add(under);
@@ -790,17 +845,28 @@ export function buildCourse(hole: Hole): CourseScene {
     }
 
     if (basinCells.length > 0) {
-      const lakeTex = loadTex('textures/water_tile.webp', 1, 1);
-      waterTextures.push(lakeTex);
+      const lakePbr = getPbrTextureSet('water', 1, 1);
+      if (lakePbr) {
+        waterTextures.push(lakePbr.map);
+        waterNormalTextures.push(lakePbr.normalMap);
+      }
       const waterMat = new THREE.MeshPhysicalMaterial({
-        map: lakeTex,
+        ...(lakePbr
+          ? {
+              map: lakePbr.map,
+              normalMap: lakePbr.normalMap,
+              normalScale: new THREE.Vector2(0.85, 0.85),
+              roughnessMap: lakePbr.roughnessMap,
+            }
+          : {}),
         color: palette.waterTint,
-        roughness: 0.14,
-        metalness: 0.12,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.1,
+        roughness: 0.12,
+        metalness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.35,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
       });
       const basinBedMat = stdMat({ color: palette.skirtColor, roughness: 0.96 });
       const basinInnerMat = stdMat({ color: 0x1b3c4b, roughness: 0.9 });
@@ -833,26 +899,39 @@ export function buildCourse(hole: Hole): CourseScene {
     const zcx = (zone.rect.minX + zone.rect.maxX) / 2;
     const zcz = (zone.rect.minZ + zone.rect.maxZ) / 2;
     const zy = heightAt(hole, zcx, zcz);
-    const texPath = SURFACE_TEXTURE[zone.surface] ?? 'textures/grass_tile.webp';
-    const tex = loadTex(texPath, Math.max(1, zw / 3.5), Math.max(1, zd / 3.5));
-    if (zone.surface === 'water') waterTextures.push(tex);
+    const pbrId = SURFACE_PBR[zone.surface] ?? 'grassA';
+    const repX = Math.max(1, zw / 3.5);
+    const repY = Math.max(1, zd / 3.5);
+    const pbr = getPbrTextureSet(pbrId, repX, repY);
+    if (zone.surface === 'water' && pbr) {
+      waterTextures.push(pbr.map);
+      waterNormalTextures.push(pbr.normalMap);
+    }
     const isGlossySurface = zone.surface === 'ice' || zone.surface === 'water';
+    const normalStr = zone.surface === 'sand' ? 1.15 : zone.surface === 'water' ? 0.85 : 0.8;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(zw, zd),
       isGlossySurface
         ? new THREE.MeshPhysicalMaterial({
-            map: tex,
+            ...(pbr
+              ? {
+                  map: pbr.map,
+                  normalMap: pbr.normalMap,
+                  normalScale: new THREE.Vector2(normalStr, normalStr),
+                  roughnessMap: pbr.roughnessMap,
+                }
+              : {}),
             color: zone.surface === 'water' ? palette.waterTint : 0xffffff,
-            roughness: zone.surface === 'ice' ? 0.14 : 0.12,
-            metalness: 0.12,
-            clearcoat: 0.85,
-            clearcoatRoughness: zone.surface === 'ice' ? 0.12 : 0.08,
+            roughness: zone.surface === 'ice' ? 0.55 : 0.14,
+            metalness: zone.surface === 'water' ? 0.15 : 0.08,
+            clearcoat: zone.surface === 'water' ? 1.0 : 0.92,
+            clearcoatRoughness: zone.surface === 'ice' ? 0.08 : 0.05,
+            envMapIntensity: zone.surface === 'water' ? 1.35 : 1.2,
           })
-        : stdMat({
-            map: tex,
+        : pbrStdMat(pbrId, repX, repY, zone.surface === 'sand' ? 0.65 : 0.28, {
             color: 0xffffff,
-            roughness: 0.94,
             metalness: 0,
+            envMapIntensity: 0.25,
           }),
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -864,19 +943,26 @@ export function buildCourse(hole: Hole): CourseScene {
   // Patches de altura (rampas/platôs).
   hole.heights.forEach((_, i) => group.add(buildHeightPatch(hole, i, palette)));
 
-  // Paredes estilo trilho de mini-golfe (comprimento exato, altura acompanhando rampas, zero Z-fighting!).
+  // Paredes estilo trilho de mini-golfe com materiais PBR (normal + roughness + clearcoat).
   const WALL_H = 0.68;
   const WALL_T = 0.28;
-  const wallMat = stdMat({
-    map: loadTex(palette.wallTex, 2, 1),
-    color: palette.wallTint,
-    roughness: 0.72,
-  });
-  const capMat = stdMat({
+  const isGlazedWall = palette.wallSurface === 'pastelWall' || palette.wallSurface === 'ice';
+  const wallMat = isGlazedWall
+    ? pbrPhysMat(palette.wallSurface, 2, 1, 0.95, {
+        color: palette.wallTint,
+        clearcoat: palette.wallSurface === 'ice' ? 0.85 : 0.45,
+        clearcoatRoughness: 0.16,
+      })
+    : pbrStdMat(palette.wallSurface, 2, 1, 1.05, {
+        color: palette.wallTint,
+      });
+  const capMat = new THREE.MeshPhysicalMaterial({
     color: palette.railCap,
     emissive: palette.railEmissive,
-    roughness: 0.45,
-    metalness: 0.08,
+    roughness: 0.34,
+    metalness: 0.1,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.18,
   });
   const superWallMat = stdMat({
     color: 0x3b0764,
@@ -1031,15 +1117,17 @@ export function buildCourse(hole: Hole): CourseScene {
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
       [
-        new THREE.MeshPhysicalMaterial({
-          map: loadTex('textures/bumper_texture.webp', 2, 1),
-          roughness: 0.25,
-          clearcoat: 0.65,
+        pbrPhysMat('bumper', 2, 1, 0.8, {
+          roughness: 0.6,
+          metalness: 0.12,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.1,
         }),
         new THREE.MeshPhysicalMaterial({
           color: 0xff4757,
-          roughness: 0.22,
-          clearcoat: 0.8,
+          roughness: 0.2,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.08,
           emissive: palette.isNight ? 0x550814 : 0x000000,
         }),
         stdMat({ color: 0xff4757, roughness: 0.4 }),
@@ -1227,21 +1315,115 @@ export function buildCourse(hole: Hole): CourseScene {
   }
 
   // Campos magnéticos / poços gravitacionais (roxo/ciano atrai, laranja/vermelho repele).
+  // Geometria recortada radialmente contra paredes e bordas do piso para NUNCA vazar para fora do campo!
   if (hole.magnets && hole.magnets.length > 0) {
     const magnetBaseMat = stdMat({ color: 0x1e293b, roughness: 0.32, metalness: 0.72 });
+
+    const isInsideFloor = (px: number, pz: number): boolean =>
+      floorRects.some(
+        (r) => px >= r.minX + 0.08 && px <= r.maxX - 0.08 && pz >= r.minZ + 0.08 && pz <= r.maxZ - 0.08,
+      );
+
+    const computeClippedRadii = (ox: number, oz: number, maxR: number, segs = 64): number[] => {
+      const radii: number[] = [];
+      const wallMargin = WALL_T * 0.54;
+      for (let i = 0; i < segs; i++) {
+        const theta = (i / segs) * Math.PI * 2;
+        const dx = Math.cos(theta);
+        const dz = Math.sin(theta);
+        let r = maxR;
+
+        // 1. Recorta contra todas as paredes do buraco (retas e chanfros 45°)
+        for (const w of hole.walls) {
+          const sx = w.b.x - w.a.x;
+          const sz = w.b.z - w.a.z;
+          const denom = dx * sz - dz * sx;
+          if (Math.abs(denom) < 1e-8) continue;
+          const qpx = w.a.x - ox;
+          const qpz = w.a.z - oz;
+          const t = (qpx * sz - qpz * sx) / denom;
+          const u = (qpx * dz - qpz * dx) / denom;
+          if (t > 0 && u >= -0.02 && u <= 1.02) {
+            r = Math.min(r, Math.max(0.28, t - wallMargin));
+          }
+        }
+
+        // 2. Garante que nunca flutue sobre o vazio fora de floorRects
+        if (!isInsideFloor(ox + dx * r, oz + dz * r)) {
+          let lo = 0.28;
+          let hi = r;
+          for (let step = 0; step < 8; step++) {
+            const mid = (lo + hi) * 0.5;
+            if (isInsideFloor(ox + dx * mid, oz + dz * mid)) lo = mid;
+            else hi = mid;
+          }
+          r = lo;
+        }
+        radii.push(r);
+      }
+      return radii;
+    };
+
+    const buildClippedDiscGeo = (radii: number[]): THREE.BufferGeometry => {
+      const n = radii.length;
+      const pos: number[] = [0, 0, 0];
+      const idxArr: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const theta = (i / n) * Math.PI * 2;
+        const r = radii[i]!;
+        pos.push(Math.cos(theta) * r, -Math.sin(theta) * r, 0);
+        idxArr.push(0, i + 1, ((i + 1) % n) + 1);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idxArr);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const buildClippedRingGeo = (
+      radii: number[],
+      innerFn: (r: number) => number,
+      outerFn: (r: number) => number,
+    ): THREE.BufferGeometry => {
+      const n = radii.length;
+      const pos: number[] = [];
+      const idxArr: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const theta = (i / n) * Math.PI * 2;
+        const c = Math.cos(theta);
+        const s = -Math.sin(theta);
+        const rIn = Math.max(0.05, innerFn(radii[i]!));
+        const rOut = Math.max(rIn + 0.02, outerFn(radii[i]!));
+        pos.push(c * rIn, s * rIn, 0, c * rOut, s * rOut, 0);
+        const a = i * 2;
+        const b = a + 1;
+        const nextA = ((i + 1) % n) * 2;
+        const nextB = nextA + 1;
+        idxArr.push(a, b, nextB, a, nextB, nextA);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idxArr);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
     hole.magnets.forEach((m, idx) => {
       const attract = m.strength >= 0;
       const hex = attract ? 0xa855f7 : 0xf97316;
       const ringHex = attract ? 0x38bdf8 : 0xfef08a;
       const coreHex = attract ? 0xe879f9 : 0xff4d4f;
       const my = heightAt(hole, m.pos.x, m.pos.z);
+      const clippedRadii = computeClippedRadii(m.pos.x, m.pos.z, m.radius, 64);
 
       const zoneDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(m.radius, 36),
+        buildClippedDiscGeo(clippedRadii),
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
           opacity: 0.2,
+          side: THREE.DoubleSide,
           depthWrite: false,
         }),
       );
@@ -1250,7 +1432,11 @@ export function buildCourse(hole: Hole): CourseScene {
       group.add(zoneDisc);
 
       const outerBorder = new THREE.Mesh(
-        new THREE.RingGeometry(m.radius - 0.12, m.radius, 36),
+        buildClippedRingGeo(
+          clippedRadii,
+          (r) => Math.max(0.2, r - 0.12),
+          (r) => r,
+        ),
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
@@ -1263,10 +1449,14 @@ export function buildCourse(hole: Hole): CourseScene {
       outerBorder.position.set(m.pos.x, my + 0.03, m.pos.z);
       group.add(outerBorder);
 
-      // Dois anéis pulsantes defasados indicando claramente a direção (puxando p/ dentro ou empurrando p/ fora)
+      // Dois anéis pulsantes defasados (também recortados no mesmo contorno para nunca vazar!)
       for (const offset of [0, 0.5]) {
         const pulseRing = new THREE.Mesh(
-          new THREE.RingGeometry(m.radius * 0.4, m.radius * 0.5, 32),
+          buildClippedRingGeo(
+            clippedRadii,
+            (r) => r * 0.4,
+            (r) => r * 0.5,
+          ),
           new THREE.MeshBasicMaterial({
             color: ringHex,
             transparent: true,
@@ -1542,12 +1732,12 @@ export function buildCourse(hole: Hole): CourseScene {
     group.add(flagGroup);
   }
 
-  // Tee: tapete texturizado + anel suave.
+  // Tee: tapete sintético profissional PBR + anel suave.
   {
     const teeY = heightAt(hole, hole.tee.x, hole.tee.z);
     const mat = new THREE.Mesh(
       new THREE.BoxGeometry(1.7, 0.04, 1.2),
-      stdMat({ map: loadTex('textures/tee_mat.webp', 1, 1), roughness: 0.75 }),
+      pbrStdMat('teeMat', 1, 1, 0.7, { color: 0xffffff }),
     );
     mat.position.set(hole.tee.x, teeY + 0.02, hole.tee.z);
     mat.receiveShadow = true;
@@ -1589,16 +1779,16 @@ export function buildCourse(hole: Hole): CourseScene {
     isle.position.set(px, decoRng.range(-0.8, 0.1), pz);
 
     const isleTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(isleR, isleR * 0.75, 0.75, 7),
-      stdMat({ color: palette.grassB, flatShading: true }),
+      new THREE.CylinderGeometry(isleR, isleR * 0.75, 0.75, 8),
+      pbrStdMat('grassB', 2, 2, 0.28, { color: palette.grassB, metalness: 0, envMapIntensity: 0.22 }),
     );
     isleTop.position.y = -0.375;
     isleTop.receiveShadow = true;
     isle.add(isleTop);
 
     const isleBase = new THREE.Mesh(
-      new THREE.ConeGeometry(isleR * 0.72, 1.35, 7),
-      stdMat({ color: palette.skirtColor, flatShading: true }),
+      new THREE.ConeGeometry(isleR * 0.72, 1.35, 8),
+      pbrStdMat('rock', 1.2, 1.2, 0.55, { color: palette.skirtColor, metalness: 0, envMapIntensity: 0.22 }),
     );
     isleBase.rotation.x = Math.PI;
     isleBase.position.y = -1.42;
@@ -1678,29 +1868,52 @@ export function buildCourse(hole: Hole): CourseScene {
         lantern.position.y = 2.0 * s;
         landmark.add(lantern);
       } else {
-        // Moinho clássico de mini-golfe no Prado!
+        // Moinho clássico de mini-golfe no Prado (eixo projetado para fora para as pás nunca cortarem a torre/telhado!)
         const tower = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.42 * s, 0.68 * s, 2.0 * s, 8),
-          stdMat({ color: 0xfef3c7, roughness: 0.8 }),
+          new THREE.CylinderGeometry(0.42 * s, 0.68 * s, 2.0 * s, 10),
+          pbrStdMat('pastelWall', 2, 2, 0.45, { color: 0xfef3c7, envMapIntensity: 0.3 }),
         );
         tower.position.y = 1.0 * s;
         tower.castShadow = true;
         landmark.add(tower);
+
         const roof = new THREE.Mesh(
-          new THREE.ConeGeometry(0.6 * s, 0.75 * s, 8),
-          stdMat({ color: 0xef4444, roughness: 0.7 }),
+          new THREE.ConeGeometry(0.6 * s, 0.75 * s, 10),
+          stdMat({ color: 0xef4444, roughness: 0.65, envMapIntensity: 0.35 }),
         );
         roof.position.y = 2.35 * s;
+        roof.castShadow = true;
         landmark.add(roof);
+
+        const woodMat = pbrStdMat('woodPlanks', 1, 1, 0.55, { color: 0xd97706, envMapIntensity: 0.3 });
+        // Eixo saliente saindo da frente da torre até z = 0.76 * s (livre do telhado 0.60*s e da base 0.68*s!)
+        const axle = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08 * s, 0.095 * s, 0.42 * s, 10),
+          woodMat,
+        );
+        axle.rotation.x = Math.PI / 2;
+        axle.position.set(0, 1.56 * s, 0.56 * s);
+        axle.castShadow = true;
+        landmark.add(axle);
+
         const sails = new THREE.Group();
-        sails.position.set(0, 1.65 * s, 0.48 * s);
+        sails.position.set(0, 1.56 * s, 0.76 * s);
+        const hubCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11 * s, 0.11 * s, 0.09 * s, 10),
+          stdMat({ color: 0x78350f, roughness: 0.6 }),
+        );
+        hubCap.rotation.x = Math.PI / 2;
+        sails.add(hubCap);
+
         for (let b = 0; b < 4; b++) {
+          const angle = (b * Math.PI) / 2;
           const sail = new THREE.Mesh(
-            new THREE.BoxGeometry(0.22 * s, 1.05 * s, 0.05 * s),
-            stdMat({ color: 0xd97706, roughness: 0.75 }),
+            new THREE.BoxGeometry(0.2 * s, 0.96 * s, 0.05 * s),
+            woodMat,
           );
-          sail.rotation.z = (b * Math.PI) / 2;
-          sail.position.set(Math.sin((b * Math.PI) / 2) * 0.52 * s, Math.cos((b * Math.PI) / 2) * 0.52 * s, 0);
+          sail.rotation.z = angle;
+          sail.position.set(Math.sin(angle) * 0.5 * s, Math.cos(angle) * 0.5 * s, 0);
+          sail.castShadow = true;
           sails.add(sail);
         }
         landmark.add(sails);
@@ -1749,6 +1962,7 @@ export function buildCourse(hole: Hole): CourseScene {
     magnetRings,
     boostTextures,
     waterTextures,
+    waterNormalTextures,
     windStreaks,
     flagGroup,
     flagCloth,

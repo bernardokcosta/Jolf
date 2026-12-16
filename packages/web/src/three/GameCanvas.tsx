@@ -16,6 +16,7 @@ import { useEffect, useRef } from 'react';
 import { useJolfStore } from '../stores/jolfStore';
 import { playSfx } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
+import { buildStudioEnvMap } from './studioEnv';
 import {
   buildBallHat,
   getBallSkinMaterial,
@@ -132,7 +133,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     // Lightweight procedural studio/sky environment map (0 KB download, generated once!)
     const envRT = buildStudioEnvMap(renderer);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.65;
+    scene.environmentIntensity = 0.78;
 
     const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 400);
     camera.position.set(14, 16, 16);
@@ -276,7 +277,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const configureLighting = (course: CourseScene, hole: Hole) => {
       const p = course.palette;
       scene.background = new THREE.Color(p.skyBottom);
-      scene.environmentIntensity = p.isNight ? 0.45 : 0.7;
+      scene.environmentIntensity = p.isNight ? 0.52 : 0.8;
       hemi.color.setHex(p.hemiSky);
       hemi.groundColor.setHex(p.hemiGround);
       sun.color.setHex(p.sunColor);
@@ -474,7 +475,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       // 3. Atualiza animações do cenário (água, ventiladores, varredor, bandeira).
       if (course) {
         for (const tex of course.waterTextures) {
-          tex.offset.set((t * 0.018) % 1, (t * 0.013) % 1);
+          tex.offset.set((t * 0.02) % 1, (t * 0.014) % 1);
+        }
+        for (const ntex of course.waterNormalTextures) {
+          ntex.offset.set((1 - ((t * 0.024) % 1)) % 1, (t * 0.018) % 1);
         }
         for (const blades of course.bladeGroups) {
           blades.rotation.y = t * 9.5;
@@ -1434,57 +1438,6 @@ function updatePreview(
   mat.color.copy(c);
   state.preview.visible = drawn > 0;
   state.previewVisible = drawn > 0;
-}
-
-/**
- * Generates a lightweight studio/sky PMREM environment map once on startup (0 KB download)
- * so metallic/glossy balls, hats, bumpers, water, and ice reflect crisp highlights.
- */
-function buildStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-  const envScene = new THREE.Scene();
-
-  // Sky-to-ground ambient dome
-  const skyMat = new THREE.MeshBasicMaterial({ color: 0xbfe4ff, side: THREE.BackSide });
-  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12), skyMat));
-
-  // Warm key overhead panel
-  const keyPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(16, 16),
-    new THREE.MeshBasicMaterial({ color: 0xfff8e6, side: THREE.DoubleSide }),
-  );
-  keyPanel.position.set(8, 12, 6);
-  keyPanel.lookAt(0, 0, 0);
-  envScene.add(keyPanel);
-
-  // Cool side fill panel
-  const fillPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 10),
-    new THREE.MeshBasicMaterial({ color: 0x8fd3ff, side: THREE.DoubleSide }),
-  );
-  fillPanel.position.set(-12, 5, -8);
-  fillPanel.lookAt(0, 0, 0);
-  envScene.add(fillPanel);
-
-  // Soft green/earth ground bounce
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(36, 36),
-    new THREE.MeshBasicMaterial({ color: 0x4b7a48, side: THREE.DoubleSide }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -8;
-  envScene.add(ground);
-
-  const rt = pmrem.fromScene(envScene, 0.04);
-  envScene.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.geometry.dispose();
-      (obj.material as THREE.Material).dispose();
-    }
-  });
-  pmrem.dispose();
-  return rt;
 }
 
 function buildSoftCircleTexture(): THREE.CanvasTexture | null {

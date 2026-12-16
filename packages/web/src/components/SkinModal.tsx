@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
 import { useJolfPreferences } from '../stores/jolfPreferences';
+import { BallPreview3D } from '../three/BallPreview3D';
 import {
   BALL_COLORS,
   BALL_HATS,
@@ -10,6 +11,7 @@ import {
   parseBallCosmetics,
   type BallCosmetics,
 } from '../three/ballSkins';
+import { generateHatThumbnails, generateSkinThumbnails } from '../three/ballThumbnails';
 import {
   HatIcon,
   IconCheck,
@@ -33,12 +35,31 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
   const rawSkin = useJolfPreferences((s) => s.ballSkin);
   const setBallSkin = useJolfPreferences((s) => s.setBallSkin);
   const [tab, setTab] = useState<TabId>('skin');
+  const [skinThumbs, setSkinThumbs] = useState<Record<string, string>>({});
+  const [hatThumbs, setHatThumbs] = useState<Record<string, string>>({});
 
   const cos = parseBallCosmetics(rawSkin);
   const activeSkin = BALL_SKINS.find((s) => s.id === cos.skin) ?? BALL_SKINS[0]!;
   const activeColor = BALL_COLORS.find((c) => c.id === cos.color) ?? BALL_COLORS[0]!;
   const activeHat = BALL_HATS.find((h) => h.id === cos.hat) ?? BALL_HATS[0]!;
   const activeTrail = BALL_TRAILS.find((tr) => tr.id === cos.trail) ?? BALL_TRAILS[0]!;
+
+  // Gera miniaturas 3D reais sob demanda para a aba ativa (0 KB de rede, cacheadas em memória).
+  useEffect(() => {
+    if (tab === 'skin') {
+      const id = window.requestAnimationFrame(() => {
+        setSkinThumbs(generateSkinThumbnails(cos.color));
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+    if (tab === 'hat') {
+      const id = window.requestAnimationFrame(() => {
+        setHatThumbs(generateHatThumbnails(cos.skin, cos.color));
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+    return undefined;
+  }, [tab, cos.skin, cos.color]);
 
   const update = (patch: Partial<BallCosmetics>) => {
     const next: BallCosmetics = { ...cos, ...patch };
@@ -57,20 +78,15 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
     });
   };
 
-  const previewBg =
-    activeSkin.tintable && activeColor.hex !== null
-      ? `radial-gradient(circle at 32% 28%, #ffffff 0%, ${activeColor.css} 55%, #0f172a 120%)`
-      : activeSkin.previewBg;
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-label={t.skins}
-        className="glass-strong w-full max-w-lg rounded-3xl p-5 shadow-2xl"
+        className="glass-strong w-full max-w-xl rounded-3xl p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -99,53 +115,33 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
           </div>
         </div>
 
-        {/* Live Preview Banner */}
-        <div className="mb-4 flex items-center gap-4 rounded-2xl border border-white/10 bg-black/25 px-4 py-3">
-          <div className="relative flex h-16 w-24 shrink-0 items-center justify-end pr-2">
-            {/* Trail streak behind preview ball */}
-            <div
-              className="absolute left-1 top-1/2 h-3.5 w-14 -translate-y-1/2 rounded-full opacity-90 blur-[1px]"
-              style={{ background: activeTrail.previewCss }}
-            />
-            {/* Ball preview */}
-            <div className="relative z-10 flex flex-col items-center">
-              {activeHat.id !== 'none' && (
-                <div className="-mb-2.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]">
-                  <HatIcon id={activeHat.id} className="h-7 w-7" />
-                </div>
-              )}
-              <div
-                className="relative flex h-12 w-12 items-center justify-center rounded-full shadow-[inset_-4px_-6px_12px_rgba(0,0,0,0.45),0_4px_12px_rgba(0,0,0,0.5)]"
-                style={{ background: previewBg }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-2 top-1.5 h-3 w-4 rounded-full bg-white/45 blur-[1px]"
-                />
-                {activeSkin.previewBadge && (
-                  <span className="relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-black text-black shadow">
-                    {activeSkin.previewBadge}
-                  </span>
-                )}
-              </div>
-            </div>
+        {/* Live 3D Studio Showcase */}
+        <div className="relative mb-4 flex flex-col items-center gap-3 overflow-hidden rounded-2xl border border-white/15 bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.18),_rgba(15,23,42,0.88)_70%)] p-3 sm:flex-row sm:gap-4 sm:px-4">
+          <div className="relative h-36 w-44 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/30 shadow-inner sm:h-40 sm:w-48">
+            <BallPreview3D rawSkin={rawSkin} className="h-full w-full" />
+            <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white/75 backdrop-blur-sm">
+              Arraste para girar 360°
+            </span>
           </div>
 
-          <div className="min-w-0 flex-1 text-xs">
-            <div className="truncate text-sm font-black text-white">{activeSkin.label}</div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-white/80">
-              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
+          <div className="min-w-0 flex-1 text-center text-xs sm:text-left">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-accent-primary/90">
+              Preview 3D ao vivo
+            </div>
+            <div className="mt-0.5 truncate text-base font-black text-white">{activeSkin.label}</div>
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5 text-[11px] text-white/85 sm:justify-start">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/10 px-2.5 py-1">
                 <span
                   className="h-2.5 w-2.5 rounded-full border border-white/30"
                   style={{ background: activeColor.css }}
                 />
                 {activeColor.label}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
-                <HatIcon id={activeHat.id} className="h-3.5 w-3.5" />
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/10 px-2.5 py-1">
+                <IconCrown className="h-3 w-3 text-amber-300" />
                 {activeHat.label}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/10 px-2.5 py-1">
                 <span
                   className="h-2 w-4 rounded-full"
                   style={{ background: activeTrail.previewCss }}
@@ -183,37 +179,42 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
         </div>
 
         {/* Tab Content */}
-        <div className="max-h-[44vh] overflow-y-auto pr-1">
+        <div className="max-h-[40vh] overflow-y-auto pr-1">
           {tab === 'skin' && (
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {BALL_SKINS.map((skin) => {
                 const active = cos.skin === skin.id;
+                const thumb = skinThumbs[skin.id];
                 return (
                   <button
                     key={skin.id}
                     type="button"
                     aria-pressed={active}
                     onClick={() => update({ skin: skin.id })}
-                    className={`group relative flex flex-col items-center gap-1.5 rounded-2xl p-2 text-center transition ${
+                    className={`group relative flex flex-col items-center gap-1 rounded-2xl p-2 text-center transition ${
                       active
                         ? 'border-2 border-accent-primary bg-accent-primary/15 shadow-lg shadow-accent-primary/20'
                         : 'border border-white/10 bg-white/5 hover:border-white/25 hover:bg-white/10'
                     }`}
                   >
-                    <div
-                      className="relative flex h-11 w-11 items-center justify-center rounded-full shadow-[inset_-4px_-6px_12px_rgba(0,0,0,0.45),0_4px_10px_rgba(0,0,0,0.4)] transition-transform group-hover:scale-105"
-                      style={{ background: skin.previewBg }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-2 top-1.5 h-2.5 w-3.5 rounded-full bg-white/45 blur-[1px]"
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={skin.label}
+                        className="h-14 w-14 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.45)] transition-transform group-hover:scale-110"
                       />
-                      {skin.previewBadge && (
-                        <span className="relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] font-black text-black shadow">
-                          {skin.previewBadge}
-                        </span>
-                      )}
-                    </div>
+                    ) : (
+                      <div
+                        className="relative flex h-12 w-12 items-center justify-center rounded-full shadow-[inset_-4px_-6px_12px_rgba(0,0,0,0.45),0_4px_10px_rgba(0,0,0,0.4)] transition-transform group-hover:scale-105"
+                        style={{ background: skin.previewBg }}
+                      >
+                        {skin.previewBadge && (
+                          <span className="relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] font-black text-black shadow">
+                            {skin.previewBadge}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <span className="w-full truncate text-[11px] font-bold text-white/95">
                       {skin.label}
                     </span>
@@ -245,7 +246,7 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                     }`}
                   >
                     <span
-                      className="h-10 w-10 rounded-full border-2 border-white/25 shadow-md"
+                      className="h-10 w-10 rounded-full border-2 border-white/25 shadow-[inset_-3px_-4px_8px_rgba(0,0,0,0.35),0_4px_10px_rgba(0,0,0,0.35)]"
                       style={{ background: c.css }}
                     />
                     <span className="w-full truncate text-[11px] font-bold text-white/95">
@@ -266,19 +267,28 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {BALL_HATS.map((hat) => {
                 const active = cos.hat === hat.id;
+                const thumb = hatThumbs[hat.id];
                 return (
                   <button
                     key={hat.id}
                     type="button"
                     aria-pressed={active}
                     onClick={() => update({ hat: hat.id })}
-                    className={`relative flex flex-col items-center gap-1.5 rounded-2xl p-2.5 text-center transition ${
+                    className={`group relative flex flex-col items-center gap-1 rounded-2xl p-2 text-center transition ${
                       active
-                        ? 'border-2 border-accent-primary bg-accent-primary/15 shadow-lg'
+                        ? 'border-2 border-accent-primary bg-accent-primary/15 shadow-lg shadow-accent-primary/20'
                         : 'border border-white/10 bg-white/5 hover:border-white/25 hover:bg-white/10'
                     }`}
                   >
-                    <HatIcon id={hat.id} className="h-9 w-9 text-white/90" />
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={hat.label}
+                        className="h-14 w-14 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.5)] transition-transform group-hover:scale-110"
+                      />
+                    ) : (
+                      <HatIcon id={hat.id} className="h-10 w-10 text-white/90" />
+                    )}
                     <span className="w-full truncate text-[11px] font-bold text-white/95">
                       {hat.label}
                     </span>

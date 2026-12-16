@@ -1,10 +1,10 @@
 import {
   chooseBotShot,
   generateHole,
-  JulfMatch,
-  type JulfPerson,
-  type JulfSnapshot,
-} from '@julf/engine';
+  JolfMatch,
+  type JolfPerson,
+  type JolfSnapshot,
+} from '@jolf/engine';
 import { Peer, type DataConnection } from 'peerjs';
 import {
   estimateLastShotAnimMs,
@@ -13,15 +13,15 @@ import {
 } from './localTransport';
 import {
   TransportError,
-  type JulfCommandBody,
-  type JulfHostContextState,
-  type JulfTransport,
+  type JolfCommandBody,
+  type JolfHostContextState,
+  type JolfTransport,
 } from './types';
 
 /**
  * Transporte P2P standalone (GitHub Pages / navegador fora do Veyvox),
  * no mesmo padrão do Juno:
- * - O anfitrião roda a `JulfMatch` autoritativa no navegador, gera um código
+ * - O anfitrião roda a `JolfMatch` autoritativa no navegador, gera um código
  *   de sala de 6 letras (`veyvox-jolf-<CODIGO>`), aceita amigos via PeerJS
  *   WebRTC DataChannels e roda a IA de até 6 bots/jogadores.
  * - Clientes entram usando o código da sala (ou link `?room=CODIGO`) e
@@ -136,30 +136,30 @@ export const defaultPeerJsAdapter: P2PNetworkAdapter = {
 type P2PWireRequest =
   | { type: 'hello'; name: string }
   | { type: 'read'; requestId: string }
-  | { type: 'command'; requestId: string; body: JulfCommandBody };
+  | { type: 'command'; requestId: string; body: JolfCommandBody };
 
 type P2PWireResponse =
   | { type: 'welcome'; userId: string }
   | { type: 'invalidated' }
-  | { type: 'response'; requestId: string; ok: true; data: JulfSnapshot }
+  | { type: 'response'; requestId: string; ok: true; data: JolfSnapshot }
   | { type: 'response'; requestId: string; ok: false; error: string; status: number; code?: string };
 
 interface ConnectedGuest {
-  person: JulfPerson;
+  person: JolfPerson;
   channel: P2PChannel;
 }
 
-export class StandaloneHostTransport implements JulfTransport {
+export class StandaloneHostTransport implements JolfTransport {
   readonly mode = 'standalone' as const;
   readonly roomCode: string;
-  private readonly hostPerson: JulfPerson;
-  private readonly context: JulfHostContextState;
-  private readonly match: JulfMatch;
+  private readonly hostPerson: JolfPerson;
+  private readonly context: JolfHostContextState;
+  private readonly match: JolfMatch;
   private readonly guests = new Map<P2PChannel, ConnectedGuest>();
   private readonly invalidationListeners = new Set<() => void>();
-  private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
+  private readonly contextListeners = new Set<(ctx: JolfHostContextState) => void>();
   private hostPeerHandle: { close(): void } | null = null;
-  private readyPromise: Promise<JulfHostContextState>;
+  private readyPromise: Promise<JolfHostContextState>;
   private guestSeq = 0;
   private disposed = false;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -194,14 +194,14 @@ export class StandaloneHostTransport implements JulfTransport {
       capabilities: { ranking: false, bots: true },
     };
 
-    this.match = new JulfMatch(this.roomCode, this.roomCode, this.hostPerson, {
+    this.match = new JolfMatch(this.roomCode, this.roomCode, this.hostPerson, {
       now: () => Date.now(),
       present: () => true,
       changed: () => this.broadcastInvalidated(),
     });
 
     const adapter = options.adapter ?? defaultPeerJsAdapter;
-    this.readyPromise = new Promise<JulfHostContextState>((resolve) => {
+    this.readyPromise = new Promise<JolfHostContextState>((resolve) => {
       const timeout = setTimeout(() => {
         // Se o broker PeerJS estiver indisponível, ainda permite jogar solo com bots!
         resolve(this.context);
@@ -243,7 +243,7 @@ export class StandaloneHostTransport implements JulfTransport {
       if (msg.type === 'hello') {
         const name = String(msg.name || 'Player').trim().slice(0, 24) || 'Player';
         const userId = `p2p-${++this.guestSeq}`;
-        const person: JulfPerson = { userId, name };
+        const person: JolfPerson = { userId, name };
         this.guests.set(channel, { person, channel });
         channel.send({ type: 'welcome', userId } satisfies P2PWireResponse);
         try {
@@ -325,7 +325,7 @@ export class StandaloneHostTransport implements JulfTransport {
     }
   }
 
-  private isBotTurn(snap: JulfSnapshot): boolean {
+  private isBotTurn(snap: JolfSnapshot): boolean {
     if (snap.phase !== 'playing' || !snap.currentPlayerId) return false;
     const cur = snap.players.find((p) => p.userId === snap.currentPlayerId);
     return !!cur?.isBot;
@@ -377,15 +377,15 @@ export class StandaloneHostTransport implements JulfTransport {
     }, delay);
   }
 
-  ready(): Promise<JulfHostContextState> {
+  ready(): Promise<JolfHostContextState> {
     return this.readyPromise;
   }
 
-  getContext(): JulfHostContextState | null {
+  getContext(): JolfHostContextState | null {
     return this.context;
   }
 
-  async readState(): Promise<JulfSnapshot> {
+  async readState(): Promise<JolfSnapshot> {
     try {
       return this.match.read(this.hostPerson);
     } catch (e) {
@@ -393,7 +393,7 @@ export class StandaloneHostTransport implements JulfTransport {
     }
   }
 
-  async sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
+  async sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
     try {
       const snapshot = this.match.command(this.hostPerson, parseCommandBody(body));
       this.scheduleBotIfNeeded();
@@ -410,7 +410,7 @@ export class StandaloneHostTransport implements JulfTransport {
     };
   }
 
-  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void {
+  onContextChanged(listener: (ctx: JolfHostContextState) => void): () => void {
     this.contextListeners.add(listener);
     return () => {
       this.contextListeners.delete(listener);
@@ -438,24 +438,24 @@ export class StandaloneHostTransport implements JulfTransport {
   }
 }
 
-export class StandaloneClientTransport implements JulfTransport {
+export class StandaloneClientTransport implements JolfTransport {
   readonly mode = 'standalone' as const;
   readonly roomCode: string;
-  private context: JulfHostContextState | null = null;
+  private context: JolfHostContextState | null = null;
   private channel: P2PChannel | null = null;
   private readonly invalidationListeners = new Set<() => void>();
-  private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
+  private readonly contextListeners = new Set<(ctx: JolfHostContextState) => void>();
   private readonly pending = new Map<
     string,
     {
-      resolve: (snap: JulfSnapshot) => void;
+      resolve: (snap: JolfSnapshot) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
   private nextReq = 1;
   private disposed = false;
-  private readyPromise: Promise<JulfHostContextState>;
+  private readyPromise: Promise<JolfHostContextState>;
   private onHostDisconnected?: () => void;
   private onLeaveCallback?: () => void;
 
@@ -473,7 +473,7 @@ export class StandaloneClientTransport implements JulfTransport {
     const cleanName = options.playerName.trim().slice(0, 24) || 'Player';
     const adapter = options.adapter ?? defaultPeerJsAdapter;
 
-    this.readyPromise = new Promise<JulfHostContextState>((resolve, reject) => {
+    this.readyPromise = new Promise<JolfHostContextState>((resolve, reject) => {
       const timeout = setTimeout(
         () => reject(new TransportError('Connection to host timed out', 504, 'connect_timeout')),
         15_000,
@@ -542,8 +542,8 @@ export class StandaloneClientTransport implements JulfTransport {
   }
 
   private request(
-    msg: { type: 'read' } | { type: 'command'; body: JulfCommandBody },
-  ): Promise<JulfSnapshot> {
+    msg: { type: 'read' } | { type: 'command'; body: JolfCommandBody },
+  ): Promise<JolfSnapshot> {
     if (!this.channel || this.disposed) {
       return Promise.reject(new TransportError('Disconnected from host', 0));
     }
@@ -558,19 +558,19 @@ export class StandaloneClientTransport implements JulfTransport {
     });
   }
 
-  ready(): Promise<JulfHostContextState> {
+  ready(): Promise<JolfHostContextState> {
     return this.readyPromise;
   }
 
-  getContext(): JulfHostContextState | null {
+  getContext(): JolfHostContextState | null {
     return this.context;
   }
 
-  readState(): Promise<JulfSnapshot> {
+  readState(): Promise<JolfSnapshot> {
     return this.request({ type: 'read' });
   }
 
-  sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
+  sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
     return this.request({ type: 'command', body });
   }
 
@@ -581,7 +581,7 @@ export class StandaloneClientTransport implements JulfTransport {
     };
   }
 
-  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void {
+  onContextChanged(listener: (ctx: JolfHostContextState) => void): () => void {
     this.contextListeners.add(listener);
     return () => {
       this.contextListeners.delete(listener);

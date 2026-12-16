@@ -2,28 +2,28 @@ import { BOT_ROSTER } from './bot.js';
 import { generateHole } from './generator.js';
 import type { Hole } from './hole.js';
 import { simulateShot } from './simulate.js';
-import { JULF_MAX_PLAYERS, JULF_MIN_PLAYERS, type Point2 } from './types.js';
+import { JOLF_MAX_PLAYERS, JOLF_MIN_PLAYERS, type Point2 } from './types.js';
 
 /**
- * Lógica pura de uma sala/partida do JULF (sem host, sem rede, sem relógio
+ * Lógica pura de uma sala/partida do JOLF (sem host, sem rede, sem relógio
  * real: `now` é injetado). O server-plugin embrulha isto com o contrato do
  * Veyvox (voz, perfis, settleRound, notifyChannel).
  *
- * Erros: JulfError com message = código, no padrão do Juno. Códigos que são
+ * Erros: JolfError com message = código, no padrão do Juno. Códigos que são
  * ErrorCode válidos do host ('game_room_not_found', 'game_voice_required',
  * 'invalid_body', 'already_member') voltam 400 pela rota do Veyvox; os
- * demais 'julf_*' propagam pelo handler padrão do Fastify, que usa o
+ * demais 'jolf_*' propagam pelo handler padrão do Fastify, que usa o
  * `statusCode` do erro e devolve o código (verificado na revisão final do
  * M6). O cliente trata os dois formatos e recarrega o snapshot após erro.
  */
 
-export class JulfError extends Error {
+export class JolfError extends Error {
   readonly code: string;
   readonly statusCode: number;
 
   constructor(code: string, statusCode = 400) {
     super(code);
-    this.name = 'JulfError';
+    this.name = 'JolfError';
     this.code = code;
     this.statusCode = statusCode;
   }
@@ -35,9 +35,9 @@ export const TURN_TIMEOUT_MS = 30_000;
 export const WATER_STROKE_PENALTY = 1;
 export const XP_BY_PLACE: readonly number[] = [100, 70, 50, 35, 25, 15];
 
-export type JulfPhase = 'lobby' | 'playing' | 'finished';
+export type JolfPhase = 'lobby' | 'playing' | 'finished';
 
-export interface JulfPlayer {
+export interface JolfPlayer {
   userId: string;
   name: string;
   /** URL da foto do perfil do jogador no Veyvox (quando disponível). */
@@ -62,7 +62,7 @@ export interface JulfPlayer {
   closedHoleStrokes: number;
 }
 
-export interface JulfShotEvent {
+export interface JolfShotEvent {
   /** Sequência crescente por sala — o cliente usa p/ não reanimar repetido. */
   id: number;
   userId: string;
@@ -78,7 +78,7 @@ export interface JulfShotEvent {
   penaltyStrokes: number;
 }
 
-export interface JulfStanding {
+export interface JolfStanding {
   userId: string;
   /**
    * Competition ranking entre quem completou buracos: 1 + nº de jogadores
@@ -93,12 +93,12 @@ export interface JulfStanding {
   outcome: 'completed' | 'abandoned';
 }
 
-export interface JulfSnapshot {
+export interface JolfSnapshot {
   roomId: string;
-  phase: JulfPhase;
+  phase: JolfPhase;
   revision: number;
   hostId: string;
-  players: JulfPlayer[];
+  players: JolfPlayer[];
   /** 0 no lobby; 1..totalHoles durante a partida. */
   holeIndex: number;
   /** Total de buracos (rodadas) por partida — padrão 6. */
@@ -106,7 +106,7 @@ export interface JulfSnapshot {
   holeSeed: string | null;
   par: number;
   currentPlayerId: string | null;
-  lastShot: JulfShotEvent | null;
+  lastShot: JolfShotEvent | null;
   turnDeadlineAt: number | null;
   /** Timestamp (ms, relógio do servidor) em que o buraco atual começou (para sincronizar portões/varredores). */
   holeStartedAt?: number;
@@ -114,7 +114,7 @@ export interface JulfSnapshot {
   serverNow?: number;
 }
 
-export type JulfCommand =
+export type JolfCommand =
   | { type: 'join' }
   | { type: 'leave' }
   | { type: 'start'; revision: number }
@@ -125,14 +125,14 @@ export type JulfCommand =
   | { type: 'removeBot'; revision: number; botId: string }
   | { type: 'setSkin'; skin: string };
 
-export interface JulfMatchDeps {
+export interface JolfMatchDeps {
   now: () => number;
   present: (userId: string) => boolean;
   changed: (roomListChanged: boolean) => void;
-  onFinish?: (standings: JulfStanding[]) => void;
+  onFinish?: (standings: JolfStanding[]) => void;
 }
 
-export interface JulfPerson {
+export interface JolfPerson {
   userId: string;
   name: string;
   avatarUrl?: string | null;
@@ -143,8 +143,8 @@ export interface JulfPerson {
  * o buraco em andamento não entra, então encerrar a partida logo depois
  * de embocar não dá vantagem a ninguém. Sem buraco fechado = abandoned.
  */
-export function computeStandings(players: readonly JulfPlayer[]): JulfStanding[] {
-  const byRank = (a: JulfPlayer, b: JulfPlayer): number =>
+export function computeStandings(players: readonly JolfPlayer[]): JolfStanding[] {
+  const byRank = (a: JolfPlayer, b: JolfPlayer): number =>
     b.closedHoles - a.closedHoles ||
     a.closedHoleStrokes - b.closedHoleStrokes ||
     a.name.localeCompare(b.name) ||
@@ -152,7 +152,7 @@ export function computeStandings(players: readonly JulfPlayer[]): JulfStanding[]
   const completed = players.filter((p) => p.closedHoles > 0).sort(byRank);
   const abandoned = players.filter((p) => p.closedHoles === 0).sort(byRank);
 
-  const standings: JulfStanding[] = completed.map((p) => {
+  const standings: JolfStanding[] = completed.map((p) => {
     const better = completed.filter(
       (q) =>
         q.closedHoles > p.closedHoles ||
@@ -181,23 +181,23 @@ export function computeStandings(players: readonly JulfPlayer[]): JulfStanding[]
   return standings;
 }
 
-function clonePlayer(p: JulfPlayer): JulfPlayer {
+function clonePlayer(p: JolfPlayer): JolfPlayer {
   return { ...p, ball: { ...p.ball } };
 }
 
-export class JulfMatch {
+export class JolfMatch {
   readonly roomId: string;
   readonly channelId: string;
   private hostId: string;
-  private readonly deps: JulfMatchDeps;
-  private phase: JulfPhase = 'lobby';
+  private readonly deps: JolfMatchDeps;
+  private phase: JolfPhase = 'lobby';
   private revision = 0;
-  private readonly players = new Map<string, JulfPlayer>();
+  private readonly players = new Map<string, JolfPlayer>();
   private holeIndex = 0;
   private holeData: Hole | null = null;
   private par = 0;
   private currentPlayerId: string | null = null;
-  private lastShot: JulfShotEvent | null = null;
+  private lastShot: JolfShotEvent | null = null;
   private shotSeq = 0;
   private botSeq = 0;
   private matchSeq = 1;
@@ -208,8 +208,8 @@ export class JulfMatch {
   constructor(
     roomId: string,
     channelId: string,
-    hostPlayer: JulfPerson,
-    deps: JulfMatchDeps,
+    hostPlayer: JolfPerson,
+    deps: JolfMatchDeps,
   ) {
     this.roomId = roomId;
     this.channelId = channelId;
@@ -218,7 +218,7 @@ export class JulfMatch {
     this.players.set(hostPlayer.userId, this.freshPlayer(hostPlayer));
   }
 
-  private freshPlayer(person: JulfPerson, isBot = false, skin?: string): JulfPlayer {
+  private freshPlayer(person: JolfPerson, isBot = false, skin?: string): JolfPlayer {
     return {
       userId: person.userId,
       name: person.name,
@@ -248,7 +248,7 @@ export class JulfMatch {
     return n;
   }
 
-  get currentPhase(): JulfPhase {
+  get currentPhase(): JolfPhase {
     return this.phase;
   }
 
@@ -260,9 +260,9 @@ export class JulfMatch {
     return this.matchSeq;
   }
 
-  private touch(person: JulfPerson): JulfPlayer {
+  private touch(person: JolfPerson): JolfPlayer {
     const p = this.players.get(person.userId);
-    if (!p) throw new JulfError('julf_not_member', 403);
+    if (!p) throw new JolfError('jolf_not_member', 403);
     if (person.name && person.name !== p.name) p.name = person.name;
     if (person.avatarUrl !== undefined && person.avatarUrl !== p.avatarUrl) {
       p.avatarUrl = person.avatarUrl;
@@ -270,12 +270,12 @@ export class JulfMatch {
     return p;
   }
 
-  private activePlayers(): JulfPlayer[] {
+  private activePlayers(): JolfPlayer[] {
     return [...this.players.values()].filter((p) => !p.left);
   }
 
   private assertRevision(revision: number): void {
-    if (revision !== this.revision) throw new JulfError('julf_stale_revision', 409);
+    if (revision !== this.revision) throw new JolfError('jolf_stale_revision', 409);
   }
 
   private bump(listChanged: boolean): void {
@@ -286,7 +286,7 @@ export class JulfMatch {
   /**
    * Lê o estado atual da sala (jogadores E espectadores podem assistir sem erro).
    */
-  read(person: JulfPerson): JulfSnapshot {
+  read(person: JolfPerson): JolfSnapshot {
     const p = this.players.get(person.userId);
     if (p) {
       if (person.name && person.name !== p.name) p.name = person.name;
@@ -297,7 +297,7 @@ export class JulfMatch {
     return this.snapshot();
   }
 
-  snapshot(): JulfSnapshot {
+  snapshot(): JolfSnapshot {
     return {
       roomId: this.roomId,
       phase: this.phase,
@@ -329,7 +329,7 @@ export class JulfMatch {
     };
   }
 
-  command(person: JulfPerson, cmd: JulfCommand): JulfSnapshot {
+  command(person: JolfPerson, cmd: JolfCommand): JolfSnapshot {
     switch (cmd.type) {
       case 'join':
         return this.join(person);
@@ -362,22 +362,22 @@ export class JulfMatch {
     }
   }
 
-  private join(person: JulfPerson): JulfSnapshot {
+  private join(person: JolfPerson): JolfSnapshot {
     const existing = this.players.get(person.userId);
     if (existing && !existing.left) {
-      throw new JulfError('already_member', 409);
+      throw new JolfError('already_member', 409);
     }
     if (existing?.left && this.phase !== 'playing') {
-      throw new JulfError('julf_already_started', 409);
+      throw new JolfError('jolf_already_started', 409);
     }
     if (!existing && this.phase !== 'lobby') {
-      throw new JulfError('julf_already_started', 409);
+      throw new JolfError('jolf_already_started', 409);
     }
     if (!this.deps.present(person.userId)) {
-      throw new JulfError('game_voice_required', 403);
+      throw new JolfError('game_voice_required', 403);
     }
-    if (!existing && this.activeCount >= JULF_MAX_PLAYERS) {
-      throw new JulfError('julf_room_full', 409);
+    if (!existing && this.activeCount >= JOLF_MAX_PLAYERS) {
+      throw new JolfError('jolf_room_full', 409);
     }
     if (existing) {
       existing.left = false;
@@ -390,7 +390,7 @@ export class JulfMatch {
     return this.snapshot();
   }
 
-  private leave(person: JulfPerson): JulfSnapshot {
+  private leave(person: JolfPerson): JolfSnapshot {
     this.touch(person);
     this.removePlayer(person.userId);
     this.bump(true);
@@ -420,12 +420,12 @@ export class JulfMatch {
     }
   }
 
-  private addBot(person: JulfPerson, customName?: string): JulfSnapshot {
+  private addBot(person: JolfPerson, customName?: string): JolfSnapshot {
     this.touch(person);
-    if (this.phase !== 'lobby') throw new JulfError('julf_already_started', 409);
-    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
-    if (this.activeCount >= JULF_MAX_PLAYERS) {
-      throw new JulfError('julf_room_full', 409);
+    if (this.phase !== 'lobby') throw new JolfError('jolf_already_started', 409);
+    if (person.userId !== this.hostId) throw new JolfError('jolf_not_host', 403);
+    if (this.activeCount >= JOLF_MAX_PLAYERS) {
+      throw new JolfError('jolf_room_full', 409);
     }
     const seq = ++this.botSeq;
     const botId = `bot-${seq}`;
@@ -436,7 +436,7 @@ export class JulfMatch {
     return this.snapshot();
   }
 
-  private setSkin(person: JulfPerson, skin: string): JulfSnapshot {
+  private setSkin(person: JolfPerson, skin: string): JolfSnapshot {
     const p = this.touch(person);
     const clean = String(skin ?? '').trim().slice(0, 96);
     if (!clean) return this.snapshot();
@@ -447,12 +447,12 @@ export class JulfMatch {
     return this.snapshot();
   }
 
-  private removeBot(person: JulfPerson, botId: string): JulfSnapshot {
+  private removeBot(person: JolfPerson, botId: string): JolfSnapshot {
     this.touch(person);
-    if (this.phase !== 'lobby') throw new JulfError('julf_already_started', 409);
-    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
+    if (this.phase !== 'lobby') throw new JolfError('jolf_already_started', 409);
+    if (person.userId !== this.hostId) throw new JolfError('jolf_not_host', 403);
     const target = this.players.get(botId);
-    if (!target || !target.isBot) throw new JulfError('julf_not_found', 404);
+    if (!target || !target.isBot) throw new JolfError('jolf_not_found', 404);
     this.players.delete(botId);
     this.bump(true);
     return this.snapshot();
@@ -471,13 +471,13 @@ export class JulfMatch {
     return changedAny;
   }
 
-  private start(person: JulfPerson): JulfSnapshot {
+  private start(person: JolfPerson): JolfSnapshot {
     this.touch(person);
-    if (this.phase === 'finished') throw new JulfError('julf_match_finished', 409);
-    if (this.phase !== 'lobby') throw new JulfError('julf_already_started', 409);
-    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
-    if (this.activeCount < JULF_MIN_PLAYERS) {
-      throw new JulfError('julf_min_players', 400);
+    if (this.phase === 'finished') throw new JolfError('jolf_match_finished', 409);
+    if (this.phase !== 'lobby') throw new JolfError('jolf_already_started', 409);
+    if (person.userId !== this.hostId) throw new JolfError('jolf_not_host', 403);
+    if (this.activeCount < JOLF_MIN_PLAYERS) {
+      throw new JolfError('jolf_min_players', 400);
     }
     this.phase = 'playing';
     this.setupHole(1, null);
@@ -544,17 +544,17 @@ export class JulfMatch {
     }
   }
 
-  private shoot(person: JulfPerson, angleRad: number, power: number): JulfSnapshot {
+  private shoot(person: JolfPerson, angleRad: number, power: number): JolfSnapshot {
     const p = this.touch(person);
-    if (this.phase === 'finished') throw new JulfError('julf_match_finished', 409);
+    if (this.phase === 'finished') throw new JolfError('jolf_match_finished', 409);
     if (this.phase !== 'playing' || !this.holeData) {
-      throw new JulfError('julf_not_playing', 409);
+      throw new JolfError('jolf_not_playing', 409);
     }
     if (this.currentPlayerId !== person.userId) {
-      throw new JulfError('julf_not_your_turn', 409);
+      throw new JolfError('jolf_not_your_turn', 409);
     }
     if (!Number.isFinite(angleRad) || !Number.isFinite(power) || power < 0 || power > 1) {
-      throw new JulfError('invalid_body', 400);
+      throw new JolfError('invalid_body', 400);
     }
 
     const from: Point2 = { ...p.ball };
@@ -645,15 +645,15 @@ export class JulfMatch {
     this.bump(false);
   }
 
-  private finishMatch(person: JulfPerson): JulfSnapshot {
+  private finishMatch(person: JolfPerson): JolfSnapshot {
     this.touch(person);
     if (this.phase === 'finished') {
       // Idempotente/retry: só re-notifica quem ainda não liquidou (settle).
       this.notifyFinishIfNeeded();
       return this.snapshot();
     }
-    if (this.phase !== 'playing') throw new JulfError('julf_not_playing', 409);
-    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
+    if (this.phase !== 'playing') throw new JolfError('jolf_not_playing', 409);
+    if (person.userId !== this.hostId) throw new JolfError('jolf_not_host', 403);
     this.phase = 'finished';
     this.currentPlayerId = null;
     this.turnDeadlineAt = null;
@@ -662,12 +662,12 @@ export class JulfMatch {
     return this.snapshot();
   }
 
-  private rematch(person: JulfPerson): JulfSnapshot {
+  private rematch(person: JolfPerson): JolfSnapshot {
     this.touch(person);
-    if (this.phase !== 'finished') throw new JulfError('julf_not_finished', 409);
-    if (person.userId !== this.hostId) throw new JulfError('julf_not_host', 403);
-    if (this.activeCount < JULF_MIN_PLAYERS) {
-      throw new JulfError('julf_min_players', 400);
+    if (this.phase !== 'finished') throw new JolfError('jolf_not_finished', 409);
+    if (person.userId !== this.hostId) throw new JolfError('jolf_not_host', 403);
+    if (this.activeCount < JOLF_MIN_PLAYERS) {
+      throw new JolfError('jolf_min_players', 400);
     }
     // Remove quem saiu da partida anterior e zera placar dos jogadores ativos.
     for (const [uid, p] of [...this.players.entries()]) {

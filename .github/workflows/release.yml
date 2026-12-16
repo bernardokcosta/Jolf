@@ -55,8 +55,8 @@ jobs:
         run: |
           EXPECTED_SHA=$(node -p "JSON.parse(require('fs').readFileSync('/tmp/committed-manifest.json','utf8')).bundle.sha256")
           EXPECTED_SIZE=$(node -p "JSON.parse(require('fs').readFileSync('/tmp/committed-manifest.json','utf8')).bundle.sizeBytes")
-          ACTUAL_SHA=$(sha256sum dist/julf-plugin-*.tar.gz | awk '{print $1}')
-          ACTUAL_SIZE=$(stat -c%s dist/julf-plugin-*.tar.gz)
+          ACTUAL_SHA=$(sha256sum dist/jolf-plugin-*.tar.gz | awk '{print $1}')
+          ACTUAL_SIZE=$(stat -c%s dist/jolf-plugin-*.tar.gz)
           if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] || [ "$EXPECTED_SIZE" != "$ACTUAL_SIZE" ]; then
             echo "::error::Tar mismatch vs committed manifest: expected sha=$EXPECTED_SHA size=$EXPECTED_SIZE, got sha=$ACTUAL_SHA size=$ACTUAL_SIZE"
             exit 1
@@ -66,5 +66,5 @@ jobs:
       - name: Upload plugin bundle to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/julf-plugin-*.tar.gz
+          files: dist/jolf-plugin-*.tar.gz
           generate_release_notes: true

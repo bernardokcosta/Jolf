@@ -20,7 +20,7 @@ if (!fs.existsSync(path.join(webDistDir, 'index.html'))) {
   throw new Error(`Missing web dist at ${webDistDir}. Run pnpm build first.`);
 }
 
-// Proteção contra misturar builds: o dist do Pages (base /JULF/) não pode
+// Proteção contra misturar builds: o dist do Pages (base /JOLF/) não pode
 // entrar no tar do Veyvox (assets absolutos quebrariam no iframe do host).
 const webIndexHtml = fs.readFileSync(path.join(webDistDir, 'index.html'), 'utf8');
 if (/src="\/|href="\/Jolf\//.test(webIndexHtml)) {
@@ -131,7 +131,7 @@ const gzBuffer = gzipSync(tarBuffer, { level: 9 });
 gzBuffer[9] = 0x03;
 
 fs.mkdirSync(outDir, { recursive: true });
-const bundleFileName = `julf-plugin-${version}.tar.gz`;
+const bundleFileName = `jolf-plugin-${version}.tar.gz`;
 const bundleOutPath = path.join(outDir, bundleFileName);
 fs.writeFileSync(bundleOutPath, gzBuffer);
 
@@ -140,8 +140,8 @@ const sizeBytes = gzBuffer.length;
 
 const manifest = {
   schemaVersion: 1,
-  id: 'julf',
-  name: 'JULF',
+  id: 'jolf',
+  name: 'JOLF',
   version,
   description: 'Self-hosted 3D mini golf for 2–6 players in Veyvox voice channels: turn-based shots, endless seeded holes, fans, bumpers, ramps, sand, ice and water hazards.',
   author: 'bernardokcosta',

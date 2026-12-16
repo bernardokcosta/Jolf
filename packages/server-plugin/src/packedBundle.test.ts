@@ -24,7 +24,7 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
       participants: input.participants,
     }));
     const host: GameHostContext = {
-      gameId: 'julf',
+      gameId: 'jolf',
       version: '0.1.0',
       getChannelSpaceId: () => 'space-1',
       isUserInVoice: () => true,
@@ -58,14 +58,14 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
       roomId,
       'chan',
       'p2',
-      { type: 'join', gameId: 'julf' },
+      { type: 'join', gameId: 'jolf' },
       {},
     ) as { revision: number; phase: string };
     snap = plugin.handleCommand(
       roomId,
       'chan',
       'p1',
-      { type: 'start', gameId: 'julf', revision: snap.revision },
+      { type: 'start', gameId: 'jolf', revision: snap.revision },
       {},
     ) as typeof snap;
     expect(snap.phase).toBe('playing');
@@ -77,7 +77,7 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
         roomId,
         'chan',
         shooter,
-        { type: 'shoot', gameId: 'julf', revision: snap.revision, angleRad: 0, power: 0 },
+        { type: 'shoot', gameId: 'jolf', revision: snap.revision, angleRad: 0, power: 0 },
         {},
       ) as typeof snap;
     }
@@ -85,7 +85,7 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
       roomId,
       'chan',
       'p1',
-      { type: 'finishMatch', gameId: 'julf', revision: snap.revision },
+      { type: 'finishMatch', gameId: 'jolf', revision: snap.revision },
       {},
     ) as typeof snap;
     expect(snap.phase).toBe('finished');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
-import { useJulfPreferences } from '../stores/julfPreferences';
+import { useJolfPreferences } from '../stores/jolfPreferences';
 import {
   BALL_COLORS,
   BALL_HATS,
@@ -30,8 +30,8 @@ interface SkinModalProps {
 type TabId = 'skin' | 'color' | 'hat' | 'trail';
 
 export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
-  const rawSkin = useJulfPreferences((s) => s.ballSkin);
-  const setBallSkin = useJulfPreferences((s) => s.setBallSkin);
+  const rawSkin = useJolfPreferences((s) => s.ballSkin);
+  const setBallSkin = useJolfPreferences((s) => s.setBallSkin);
   const [tab, setTab] = useState<TabId>('skin');
 
   const cos = parseBallCosmetics(rawSkin);

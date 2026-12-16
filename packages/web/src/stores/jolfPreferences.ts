@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
-import type { JulfStorageBridge } from '../transport/types';
+import type { JolfStorageBridge } from '../transport/types';
 
 export type LanguagePreference = 'auto' | SupportedLanguage;
 
-const STORAGE_KEY = 'julf-prefs:v1';
-let activeBridge: JulfStorageBridge | null = null;
+const STORAGE_KEY = 'jolf-prefs:v1';
+let activeBridge: JolfStorageBridge | null = null;
 
 interface PersistedPrefs {
   language: LanguagePreference;
@@ -74,8 +74,8 @@ function savePrefs(p: PersistedPrefs): void {
   }
 }
 
-interface JulfPreferencesState extends PersistedPrefs {
-  hydrateFromStorage: (bridge: JulfStorageBridge) => Promise<void>;
+interface JolfPreferencesState extends PersistedPrefs {
+  hydrateFromStorage: (bridge: JolfStorageBridge) => Promise<void>;
   setLanguage: (lang: LanguagePreference) => void;
   setMusicEnabled: (enabled: boolean) => void;
   setMusicVolume: (vol: number) => void;
@@ -86,7 +86,7 @@ interface JulfPreferencesState extends PersistedPrefs {
 
 const initial = loadPrefs();
 
-export const useJulfPreferences = create<JulfPreferencesState>((set, get) => {
+export const useJolfPreferences = create<JolfPreferencesState>((set, get) => {
   const persist = () => {
     const s = get();
     savePrefs({
@@ -201,7 +201,7 @@ export function playSfx(
   hostAudio?: { deafened: boolean; sfxVolume: number } | null,
 ): void {
   if (typeof Audio === 'undefined') return;
-  const prefs = useJulfPreferences.getState();
+  const prefs = useJolfPreferences.getState();
   if (!prefs.sfxEnabled || hostAudio?.deafened) return;
   const vol = Math.max(0, Math.min(1, prefs.sfxVolume * (hostAudio?.sfxVolume ?? 1))) * SFX_MAX_GAIN;
   if (vol <= 0.001) return;

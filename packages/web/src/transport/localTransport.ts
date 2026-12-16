@@ -1,22 +1,22 @@
 import {
   chooseBotShot,
   generateHole,
-  JulfError,
-  JulfMatch,
+  JolfError,
+  JolfMatch,
   simulateShot,
-  type JulfCommand,
-  type JulfSnapshot,
-} from '@julf/engine';
+  type JolfCommand,
+  type JolfSnapshot,
+} from '@jolf/engine';
 import {
   GAME_ID,
   TransportError,
-  type JulfCommandBody,
-  type JulfHostContextState,
-  type JulfTransport,
+  type JolfCommandBody,
+  type JolfHostContextState,
+  type JolfTransport,
 } from './types';
 
 /**
- * Transporte LOCAL rápido (usado em testes e `?local`): roda a JulfMatch da
+ * Transporte LOCAL rápido (usado em testes e `?local`): roda a JolfMatch da
  * engine direto no navegador com bots inteligentes (IA de pathfinding BFS).
  */
 
@@ -24,11 +24,11 @@ const ME = { userId: 'local-host', name: 'Você' };
 const GUEST = { userId: 'local-guest', name: 'Convidado' };
 
 export function toTransportError(e: unknown): TransportError {
-  if (e instanceof JulfError) return new TransportError(e.code, e.statusCode, e.code);
+  if (e instanceof JolfError) return new TransportError(e.code, e.statusCode, e.code);
   return new TransportError(e instanceof Error ? e.message : 'erro', 500);
 }
 
-export function parseCommandBody(body: JulfCommandBody): JulfCommand {
+export function parseCommandBody(body: JolfCommandBody): JolfCommand {
   const type = body.type;
   const revision = typeof body.revision === 'number' ? body.revision : 0;
   switch (type) {
@@ -71,7 +71,7 @@ export function parseCommandBody(body: JulfCommandBody): JulfCommand {
   }
 }
 
-export function estimateLastShotAnimMs(snap: JulfSnapshot): number {
+export function estimateLastShotAnimMs(snap: JolfSnapshot): number {
   const shot = snap.lastShot;
   if (!shot || !snap.holeSeed || shot.holeIndex !== snap.holeIndex) return 900;
   const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
@@ -84,15 +84,15 @@ export function estimateLastShotAnimMs(snap: JulfSnapshot): number {
     shot.sweeperTime0 ?? 0,
   );
   const animMs = (res.trajectory.length / 60) * 1000;
-  return Math.min(3400, Math.max(850, Math.round(animMs) + 600));
+  return Math.min(12000, Math.max(950, Math.round(animMs) + 750));
 }
 
-export class LocalTransport implements JulfTransport {
+export class LocalTransport implements JolfTransport {
   readonly mode = 'local' as const;
-  private readonly context: JulfHostContextState;
-  private readonly match: JulfMatch;
+  private readonly context: JolfHostContextState;
+  private readonly match: JolfMatch;
   private readonly invalidationListeners = new Set<() => void>();
-  private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
+  private readonly contextListeners = new Set<(ctx: JolfHostContextState) => void>();
   private disposed = false;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,7 +113,7 @@ export class LocalTransport implements JulfTransport {
       focused: true,
       capabilities: { ranking: false, bots: true },
     };
-    this.match = new JulfMatch('local-room', 'local-channel', ME, {
+    this.match = new JolfMatch('local-room', 'local-channel', ME, {
       now: () => Date.now(),
       present: () => true,
       changed: () => this.emitInvalidated(),
@@ -131,7 +131,7 @@ export class LocalTransport implements JulfTransport {
     for (const l of this.invalidationListeners) l();
   }
 
-  private isBotTurn(snap: JulfSnapshot): boolean {
+  private isBotTurn(snap: JolfSnapshot): boolean {
     if (snap.phase !== 'playing' || !snap.currentPlayerId) return false;
     const cur = snap.players.find((p) => p.userId === snap.currentPlayerId);
     return !!cur && (cur.userId === GUEST.userId || !!cur.isBot);
@@ -184,15 +184,15 @@ export class LocalTransport implements JulfTransport {
     }, delay);
   }
 
-  ready(): Promise<JulfHostContextState> {
+  ready(): Promise<JolfHostContextState> {
     return Promise.resolve(this.context);
   }
 
-  getContext(): JulfHostContextState | null {
+  getContext(): JolfHostContextState | null {
     return this.context;
   }
 
-  async readState(): Promise<JulfSnapshot> {
+  async readState(): Promise<JolfSnapshot> {
     try {
       return this.match.read(ME);
     } catch (e) {
@@ -200,7 +200,7 @@ export class LocalTransport implements JulfTransport {
     }
   }
 
-  async sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
+  async sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
     try {
       const snapshot = this.match.command(ME, parseCommandBody(body));
       this.scheduleBotIfNeeded();
@@ -217,7 +217,7 @@ export class LocalTransport implements JulfTransport {
     };
   }
 
-  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void {
+  onContextChanged(listener: (ctx: JolfHostContextState) => void): () => void {
     this.contextListeners.add(listener);
     return () => {
       this.contextListeners.delete(listener);

@@ -13,7 +13,7 @@ function fakeHost(): FakeHost {
   const settleCalls: GameRoundSettlementInput[] = [];
   const failSettle = { current: false };
   const host: GameHostContext = {
-    gameId: 'julf',
+    gameId: 'jolf',
     version: '0.1.0',
     getChannelSpaceId: () => 'space-1',
     isUserInVoice: (_channelId, userId) => voice.has(userId),
@@ -79,7 +79,7 @@ function closeHole1(
     const shooter = cur.currentPlayerId!;
     cur = cmd(plugin, roomId, shooter, {
       type: 'shoot',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: cur.revision,
       angleRad: 0,
       power: 0,
@@ -88,23 +88,23 @@ function closeHole1(
   return cur;
 }
 
-describe('JULF server-plugin', () => {
+describe('JOLF server-plugin', () => {
   it('fluxo completo: cria, entra, começa, tacadas e liquida ranking', () => {
     const { host, settleCalls } = fakeHost();
     const plugin = createGamePlugin(host);
 
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
-    expect(cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'julf' }).players).toHaveLength(2);
+    expect(cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' }).players).toHaveLength(2);
 
     // u2 não é host: start recusado.
     const lobby = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
     expect(() =>
-      cmd(plugin, roomId, 'u2', { type: 'start', gameId: 'julf', revision: lobby.revision }),
-    ).toThrow(/julf_not_host/);
+      cmd(plugin, roomId, 'u2', { type: 'start', gameId: 'jolf', revision: lobby.revision }),
+    ).toThrow(/jolf_not_host/);
 
     let snap = cmd(plugin, roomId, 'host', {
       type: 'start',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: lobby.revision,
     });
     expect(snap.phase).toBe('playing');
@@ -114,22 +114,22 @@ describe('JULF server-plugin', () => {
     expect(() =>
       cmd(plugin, roomId, 'u2', {
         type: 'shoot',
-        gameId: 'julf',
+        gameId: 'jolf',
         revision: snap.revision,
         angleRad: 0,
         power: 0.5,
       }),
-    ).toThrow(/julf_not_your_turn/);
+    ).toThrow(/jolf_not_your_turn/);
     expect(() =>
       cmd(plugin, roomId, 'host', {
         type: 'shoot',
-        gameId: 'julf',
+        gameId: 'jolf',
         revision: snap.revision,
         angleRad: 0,
         power: 2,
       }),
     ).toThrow(/invalid_body/);
-    expect(() => cmd(plugin, roomId, 'host', { type: 'nope', gameId: 'julf' })).toThrow(
+    expect(() => cmd(plugin, roomId, 'host', { type: 'nope', gameId: 'jolf' })).toThrow(
       /invalid_body/,
     );
     expect(() => cmd(plugin, roomId, 'host', { type: 'join', gameId: 'juno' })).toThrow(
@@ -138,7 +138,7 @@ describe('JULF server-plugin', () => {
 
     snap = cmd(plugin, roomId, 'host', {
       type: 'shoot',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
       angleRad: 0.2,
       power: 0.4,
@@ -147,7 +147,7 @@ describe('JULF server-plugin', () => {
 
     snap = cmd(plugin, roomId, 'host', {
       type: 'finishMatch',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
     });
     expect(snap.phase).toBe('finished');
@@ -168,17 +168,17 @@ describe('JULF server-plugin', () => {
     const plugin = createGamePlugin(host);
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
 
-    expect(() => cmd(plugin, roomId, 'lurker', { type: 'join', gameId: 'julf' })).toThrow(
+    expect(() => cmd(plugin, roomId, 'lurker', { type: 'join', gameId: 'jolf' })).toThrow(
       /game_voice_required/,
     );
 
     for (const id of ['u2', 'u3', 'u4', 'u5', 'u6']) {
       voice.add(id);
-      cmd(plugin, roomId, id, { type: 'join', gameId: 'julf' });
+      cmd(plugin, roomId, id, { type: 'join', gameId: 'jolf' });
     }
     voice.add('u7');
-    expect(() => cmd(plugin, roomId, 'u7', { type: 'join', gameId: 'julf' })).toThrow(
-      /julf_room_full/,
+    expect(() => cmd(plugin, roomId, 'u7', { type: 'join', gameId: 'jolf' })).toThrow(
+      /jolf_room_full/,
     );
     expect(plugin.listRooms('chan-1')[0]!.playerCount).toBe(6);
   });
@@ -187,11 +187,11 @@ describe('JULF server-plugin', () => {
     const { host, settleCalls, failSettle } = fakeHost();
     const plugin = createGamePlugin(host);
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
-    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'julf' });
+    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
     let snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
     snap = cmd(plugin, roomId, 'host', {
       type: 'start',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
     });
     snap = closeHole1(plugin, roomId, snap);
@@ -200,7 +200,7 @@ describe('JULF server-plugin', () => {
     expect(() =>
       cmd(plugin, roomId, 'host', {
         type: 'finishMatch',
-        gameId: 'julf',
+        gameId: 'jolf',
         revision: snap.revision,
       }),
     ).toThrow(/boom/);
@@ -220,18 +220,18 @@ describe('JULF server-plugin', () => {
     const { host, settleCalls, failSettle } = fakeHost();
     const plugin = createGamePlugin(host);
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
-    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'julf' });
+    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
     let snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
-    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'julf', revision: snap.revision });
+    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
     snap = closeHole1(plugin, roomId, snap);
 
     failSettle.current = true;
     expect(() =>
-      cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'julf', revision: snap.revision }),
+      cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'jolf', revision: snap.revision }),
     ).toThrow(/boom/);
 
-    cmd(plugin, roomId, 'host', { type: 'leave', gameId: 'julf' });
-    cmd(plugin, roomId, 'u2', { type: 'leave', gameId: 'julf' });
+    cmd(plugin, roomId, 'host', { type: 'leave', gameId: 'jolf' });
+    cmd(plugin, roomId, 'u2', { type: 'leave', gameId: 'jolf' });
     // Sala retida para o retry — XP não se perde.
     expect(plugin.hasActiveRooms?.()).toBe(true);
 
@@ -248,14 +248,14 @@ describe('JULF server-plugin', () => {
     const { host, settleCalls, failSettle } = fakeHost();
     const plugin = createGamePlugin(host);
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
-    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'julf' });
+    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
     let snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
-    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'julf', revision: snap.revision });
+    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
     snap = closeHole1(plugin, roomId, snap);
 
     failSettle.current = true;
     expect(() =>
-      cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'julf', revision: snap.revision }),
+      cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'jolf', revision: snap.revision }),
     ).toThrow(/boom/);
 
     for (let i = 0; i < 15; i++) plugin.tick();
@@ -274,11 +274,11 @@ describe('JULF server-plugin', () => {
     voice.add('ghost-user');
     const plugin = createGamePlugin(host);
     const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
-    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'julf' });
-    cmd(plugin, roomId, 'ghost-user', { type: 'join', gameId: 'julf' });
+    cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
+    cmd(plugin, roomId, 'ghost-user', { type: 'join', gameId: 'jolf' });
     let snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
-    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'julf', revision: snap.revision });
-    cmd(plugin, roomId, 'ghost-user', { type: 'leave', gameId: 'julf' });
+    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
+    cmd(plugin, roomId, 'ghost-user', { type: 'leave', gameId: 'jolf' });
 
     // Host e u2 fecham o buraco 1 (10 tacadas de pickup cada, alternando).
     snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
@@ -286,13 +286,13 @@ describe('JULF server-plugin', () => {
       const shooter = (snap as unknown as { currentPlayerId: string }).currentPlayerId;
       snap = cmd(plugin, roomId, shooter, {
         type: 'shoot',
-        gameId: 'julf',
+        gameId: 'jolf',
         revision: snap.revision,
         angleRad: 0,
         power: 0,
       });
     }
-    snap = cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'julf', revision: snap.revision });
+    snap = cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'jolf', revision: snap.revision });
 
     expect(settleCalls).toHaveLength(1);
     const ids = settleCalls[0]!.participants.map((p) => p.userId);

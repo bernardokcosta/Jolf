@@ -304,12 +304,23 @@ function addMagnetAccel(hole: Hole, pos: Point2): Vec2 {
     const dx = m.pos.x - pos.x;
     const dz = m.pos.z - pos.z;
     const dist = Math.hypot(dx, dz);
-    if (dist >= m.radius || dist < 0.25) continue;
-    // Queda suave da força perto da borda (sem puxão brusco no centro).
+    if (dist >= m.radius) continue;
     const falloff = 1 - dist / m.radius;
-    const mag = m.strength * (0.35 + 0.65 * falloff);
-    ax += (dx / dist) * mag;
-    az += (dz / dist) * mag;
+    if (m.strength >= 0) {
+      // Atrator (poço gravitacional): curva forte de estilingue na borda e assenta limpo no núcleo.
+      if (dist < 1e-4) continue;
+      const coreScale = dist < 0.35 ? dist / 0.35 : 1;
+      const mag = m.strength * 2.4 * (0.45 + 0.75 * falloff) * coreScale;
+      ax += (dx / dist) * mag;
+      az += (dz / dist) * mag;
+    } else {
+      // Repulsor (campo de força): empurrão nítido para fora em todo o raio (nunca trava no centro).
+      const nx = dist > 1e-4 ? dx / dist : -1;
+      const nz = dist > 1e-4 ? dz / dist : 0;
+      const mag = m.strength * 2.6 * (0.55 + 0.75 * falloff);
+      ax += nx * mag;
+      az += nz * mag;
+    }
   }
   return { x: ax, z: az };
 }

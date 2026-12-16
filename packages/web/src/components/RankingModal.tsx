@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
-import { useJulfStore } from '../stores/julfStore';
-import type { JulfRankingPage } from '../transport/types';
+import { useJolfStore } from '../stores/jolfStore';
+import type { JolfRankingPage } from '../transport/types';
 import { IconTrophy, IconX, RankBadge } from './Icons';
 
 interface RankingModalProps {
@@ -10,9 +10,9 @@ interface RankingModalProps {
 }
 
 export function RankingModal({ t, onClose }: RankingModalProps) {
-  const transport = useJulfStore((s) => s.transport);
-  const myId = useJulfStore((s) => s.context?.userId ?? null);
-  const [page, setPage] = useState<JulfRankingPage | null>(null);
+  const transport = useJolfStore((s) => s.transport);
+  const myId = useJolfStore((s) => s.context?.userId ?? null);
+  const [page, setPage] = useState<JolfRankingPage | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {

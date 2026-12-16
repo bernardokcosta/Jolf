@@ -1,8 +1,8 @@
-import type { JulfSnapshot } from '@julf/engine';
+import type { JolfSnapshot } from '@jolf/engine';
 
-export const GAME_ID = 'julf';
+export const GAME_ID = 'jolf';
 
-export interface JulfHostContextState {
+export interface JolfHostContextState {
   mode: 'veyvox' | 'local' | 'standalone';
   userId: string;
   username: string;
@@ -37,18 +37,18 @@ export class TransportError extends Error {
 }
 
 /** Corpo de comando como o cliente monta (gameId + revision inclusos). */
-export type JulfCommandBody = Record<string, unknown>;
+export type JolfCommandBody = Record<string, unknown>;
 
-export interface JulfRankingUserProfile {
+export interface JolfRankingUserProfile {
   id: string;
   username: string;
   displayName?: string | null;
   avatarUrl?: string | null;
 }
 
-export interface JulfRankingEntry {
+export interface JolfRankingEntry {
   rank: number;
-  user?: JulfRankingUserProfile;
+  user?: JolfRankingUserProfile;
   userId?: string;
   nickname?: string | null;
   displayName?: string | null;
@@ -59,27 +59,27 @@ export interface JulfRankingEntry {
   completedRounds?: number;
 }
 
-export interface JulfRankingPage {
-  entries: JulfRankingEntry[];
+export interface JolfRankingPage {
+  entries: JolfRankingEntry[];
   total: number;
-  me?: JulfRankingEntry | null;
+  me?: JolfRankingEntry | null;
 }
 
-export interface JulfStorageBridge {
+export interface JolfStorageBridge {
   get(key: string): Promise<string | null>;
   set(key: string, value: string | null): Promise<void>;
 }
 
-export interface JulfTransport {
+export interface JolfTransport {
   readonly mode: 'veyvox' | 'local' | 'standalone';
-  readonly storage?: JulfStorageBridge;
-  ready(): Promise<JulfHostContextState>;
-  getContext(): JulfHostContextState | null;
-  readState(): Promise<JulfSnapshot>;
-  sendCommand(body: JulfCommandBody): Promise<JulfSnapshot>;
-  readRanking?: (limit: number, offset: number) => Promise<JulfRankingPage>;
+  readonly storage?: JolfStorageBridge;
+  ready(): Promise<JolfHostContextState>;
+  getContext(): JolfHostContextState | null;
+  readState(): Promise<JolfSnapshot>;
+  sendCommand(body: JolfCommandBody): Promise<JolfSnapshot>;
+  readRanking?: (limit: number, offset: number) => Promise<JolfRankingPage>;
   onInvalidated(listener: () => void): () => void;
-  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void;
+  onContextChanged(listener: (ctx: JolfHostContextState) => void): () => void;
   leaveRoom(): void;
   minimize(): void;
   dispose(): void;

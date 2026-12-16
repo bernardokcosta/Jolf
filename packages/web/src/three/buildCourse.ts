@@ -8,7 +8,7 @@ import {
   type MovingWall,
   type Rect,
   type Sweeper,
-} from '@julf/engine';
+} from '@jolf/engine';
 import * as THREE from 'three';
 
 /**
@@ -1228,9 +1228,12 @@ export function buildCourse(hole: Hole): CourseScene {
 
   // Campos magnéticos / poços gravitacionais (roxo/ciano atrai, laranja/vermelho repele).
   if (hole.magnets && hole.magnets.length > 0) {
+    const magnetBaseMat = stdMat({ color: 0x1e293b, roughness: 0.32, metalness: 0.72 });
     hole.magnets.forEach((m, idx) => {
       const attract = m.strength >= 0;
       const hex = attract ? 0xa855f7 : 0xf97316;
+      const ringHex = attract ? 0x38bdf8 : 0xfef08a;
+      const coreHex = attract ? 0xe879f9 : 0xff4d4f;
       const my = heightAt(hole, m.pos.x, m.pos.z);
 
       const zoneDisc = new THREE.Mesh(
@@ -1238,7 +1241,7 @@ export function buildCourse(hole: Hole): CourseScene {
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
-          opacity: 0.16,
+          opacity: 0.2,
           depthWrite: false,
         }),
       );
@@ -1247,11 +1250,11 @@ export function buildCourse(hole: Hole): CourseScene {
       group.add(zoneDisc);
 
       const outerBorder = new THREE.Mesh(
-        new THREE.RingGeometry(m.radius - 0.1, m.radius, 36),
+        new THREE.RingGeometry(m.radius - 0.12, m.radius, 36),
         new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.7,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -1260,35 +1263,45 @@ export function buildCourse(hole: Hole): CourseScene {
       outerBorder.position.set(m.pos.x, my + 0.03, m.pos.z);
       group.add(outerBorder);
 
-      // Anel animado pulsante indicando direção (puxando p/ dentro ou empurrando p/ fora)
-      const pulseRing = new THREE.Mesh(
-        new THREE.RingGeometry(m.radius * 0.42, m.radius * 0.5, 32),
-        new THREE.MeshBasicMaterial({
-          color: attract ? 0x38bdf8 : 0xfef08a,
-          transparent: true,
-          opacity: 0.65,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      pulseRing.rotation.x = -Math.PI / 2;
-      pulseRing.position.set(m.pos.x, my + 0.034, m.pos.z);
-      group.add(pulseRing);
-      magnetRings.push({ mesh: pulseRing, attract, phase: idx * 0.37 });
+      // Dois anéis pulsantes defasados indicando claramente a direção (puxando p/ dentro ou empurrando p/ fora)
+      for (const offset of [0, 0.5]) {
+        const pulseRing = new THREE.Mesh(
+          new THREE.RingGeometry(m.radius * 0.4, m.radius * 0.5, 32),
+          new THREE.MeshBasicMaterial({
+            color: ringHex,
+            transparent: true,
+            opacity: 0.75,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        pulseRing.rotation.x = -Math.PI / 2;
+        pulseRing.position.set(m.pos.x, my + 0.034 + offset * 0.002, m.pos.z);
+        group.add(pulseRing);
+        magnetRings.push({ mesh: pulseRing, attract, phase: idx * 0.37 + offset });
+      }
 
-      // Núcleo central discreto
-      const core = new THREE.Mesh(
-        new THREE.CircleGeometry(0.28, 20),
-        new THREE.MeshBasicMaterial({
-          color: attract ? 0xe879f9 : 0xef4444,
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
+      // Emissor 3D baixo no núcleo (aro metálico + cúpula energética brilhante — não bloqueia a bola!)
+      const hubBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.42, 0.05, 20),
+        magnetBaseMat,
+      );
+      hubBase.position.set(m.pos.x, my + 0.025, m.pos.z);
+      group.add(hubBase);
+
+      const coreDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        stdMat({
+          color: coreHex,
+          emissive: coreHex,
+          emissiveIntensity: 0.95,
+          roughness: 0.18,
+          metalness: 0.15,
         }),
       );
-      core.rotation.x = -Math.PI / 2;
-      core.position.set(m.pos.x, my + 0.038, m.pos.z);
-      group.add(core);
+      coreDome.scale.y = 0.65;
+      coreDome.position.set(m.pos.x, my + 0.05, m.pos.z);
+      group.add(coreDome);
     });
   }
 

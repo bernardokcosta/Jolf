@@ -1,4 +1,4 @@
-# JULF
+# JOLF
 
 [![CI](https://github.com/bernardokcosta/Jolf/actions/workflows/ci.yml/badge.svg)](https://github.com/bernardokcosta/Jolf/actions/workflows/ci.yml)
 [![Pages](https://github.com/bernardokcosta/Jolf/actions/workflows/pages.yml/badge.svg)](https://bernardokcosta.github.io/Jolf/)
@@ -8,7 +8,7 @@
 - **Jogar no navegador (solo vs bot):** https://bernardokcosta.github.io/Jolf/
 - **Manifest do plugin Veyvox:** `https://raw.githubusercontent.com/bernardokcosta/Jolf/main/manifest.json`
 
-**JULF** é um mini golf **3D** multiplayer (2–6 jogadores) para canais de voz do
+**JOLF** é um mini golf **3D** multiplayer (2–6 jogadores) para canais de voz do
 [Veyvox](https://github.com/bernardokcosta/veyvox), no espírito do Putt Party do Discord:
 um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas.
 
@@ -24,7 +24,7 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
 
 ## Como jogar
 
-1. Entre num canal de voz do Veyvox e abra o JULF (ícone de jogos).
+1. Entre num canal de voz do Veyvox e abra o JOLF (ícone de jogos).
 2. Aguarde o anfitrião começar (mínimo de 2 jogadores).
 3. Na sua vez, **arraste** em qualquer direção (estilingue), mire pela linha pontilhada
    e **solte** para bater. Mouse e toque funcionam.
@@ -34,13 +34,13 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
 ## Instalando num Veyvox
 
 1. Gere o bundle: `pnpm install && pnpm build && pnpm pack:plugin`
-   (produz `dist/julf-plugin-<versão>.tar.gz` e regera `manifest.json` com sha256).
+   (produz `dist/jolf-plugin-<versão>.tar.gz` e regera `manifest.json` com sha256).
 2. Publique o `manifest.json` e o tar num lugar acessível pela URL (release do repo,
    por exemplo — o `manifest.json` aponta para `github.com/bernardokcosta/Jolf/releases`;
    se o repo tiver outro nome/endereço, ajuste o script de pack antes de gerar).
 3. No Veyvox, como administrador da instância: **Configurações da instância → Jogos →
    Instalar jogo**, cole a URL pública do `manifest.json`.
-4. Habilite o JULF no Space desejado e abra uma mesa a partir de qualquer canal de voz.
+4. Habilite o JOLF no Space desejado e abra uma mesa a partir de qualquer canal de voz.
 
 ## Desenvolvimento
 
@@ -54,7 +54,7 @@ pnpm build       # engine -> server-plugin (server.mjs) -> web (Vite)
 pnpm pack:plugin # tar do bundle + manifest.json com sha256
 ```
 
-Para brincar na UI sem Veyvox, abra o dev server do web (`pnpm --filter @julf/web dev`)
+Para brincar na UI sem Veyvox, abra o dev server do web (`pnpm --filter @jolf/web dev`)
 direto no navegador: sem host-pai o cliente usa um **transporte standalone** (engine
 pura no navegador + convidado-bot que joga junto) — modo solo contra o bot.
 
@@ -62,12 +62,12 @@ pura no navegador + convidado-bot que joga junto) — modo solo contra o bot.
 
 O workflow `.github/workflows/pages.yml` publica a versão standalone no GitHub Pages
 a cada push na branch padrão (`main`, build com base `/Jolf/`), ou
-manualmente em **Actions → Deploy JULF Standalone to GitHub Pages → Run workflow**.
+manualmente em **Actions → Deploy JOLF Standalone to GitHub Pages → Run workflow**.
 Para só conferir o build localmente (nada é publicado):
 
 ```bash
-pnpm --filter @julf/engine build
-pnpm --filter @julf/web build:pages   # gera packages/web/dist com base /Jolf/
+pnpm --filter @jolf/engine build
+pnpm --filter @jolf/web build:pages   # gera packages/web/dist com base /Jolf/
 ```
 
 Depois habilite **Settings → Pages → Source: GitHub Actions** no repositório.
@@ -81,9 +81,9 @@ na engine dentro do navegador); multiplayer continua sendo só dentro do Veyvox.
 
 ```text
 packages/
-  engine/         física determinística, gerador procedural, lógica da partida (@julf/engine)
-  server-plugin/  adapter VeyvoxGameServerPlugin -> dist/server.mjs (@julf/server-plugin)
-  web/            cliente Three.js (iframe) + bridge + transporte standalone (@julf/web)
+  engine/         física determinística, gerador procedural, lógica da partida (@jolf/engine)
+  server-plugin/  adapter VeyvoxGameServerPlugin -> dist/server.mjs (@jolf/server-plugin)
+  web/            cliente Three.js (iframe) + bridge + transporte standalone (@jolf/web)
 assets/           artes-fonte (texturas/sprites/sky/ui) — a cópia servida fica em
                   packages/web/public/assets
 manifest.json     manifesto do plugin (gerado pelo pack:plugin)

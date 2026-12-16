@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { JulfSnapshot } from '@julf/engine';
+import type { JolfSnapshot } from '@jolf/engine';
 import { LocalTransport } from '../transport/localTransport';
 import {
   StandaloneClientTransport,
@@ -8,19 +8,19 @@ import {
 import {
   GAME_ID,
   TransportError,
-  type JulfCommandBody,
-  type JulfHostContextState,
-  type JulfTransport,
+  type JolfCommandBody,
+  type JolfHostContextState,
+  type JolfTransport,
 } from '../transport/types';
 import { VeyvoxBridgeTransport } from '../transport/veyvoxBridge';
-import { useJulfPreferences } from './julfPreferences';
+import { useJolfPreferences } from './jolfPreferences';
 
 export type CameraMode = 'follow' | 'overview';
 
-interface JulfState {
-  transport: JulfTransport | null;
-  context: JulfHostContextState | null;
-  snapshot: JulfSnapshot | null;
+interface JolfState {
+  transport: JolfTransport | null;
+  context: JolfHostContextState | null;
+  snapshot: JolfSnapshot | null;
   loading: boolean;
   /** True quando aberto fora do Veyvox aguardando criar/entrar em sala. */
   standaloneMenu: boolean;
@@ -57,7 +57,7 @@ let unsubscribeInvalidated: (() => void) | null = null;
 function isNotMember(e: unknown): boolean {
   return (
     e instanceof TransportError &&
-    (e.code === 'julf_not_member' || /not_member/.test(e.message))
+    (e.code === 'jolf_not_member' || /not_member/.test(e.message))
   );
 }
 
@@ -72,8 +72,8 @@ function errorCode(e: unknown): string {
   return e instanceof TransportError ? (e.code ?? e.message) : 'load_failed';
 }
 
-export const useJulfStore = create<JulfState>((set, get) => {
-  const attachTransport = async (transport: JulfTransport) => {
+export const useJolfStore = create<JolfState>((set, get) => {
+  const attachTransport = async (transport: JolfTransport) => {
     unsubscribeInvalidated?.();
     unsubscribeInvalidated = null;
     get().transport?.dispose();
@@ -89,7 +89,7 @@ export const useJulfStore = create<JulfState>((set, get) => {
     try {
       const ctx = await transport.ready();
       if (transport.storage) {
-        void useJulfPreferences.getState().hydrateFromStorage(transport.storage);
+        void useJolfPreferences.getState().hydrateFromStorage(transport.storage);
       }
       set({
         context: ctx,
@@ -261,7 +261,7 @@ export const useJulfStore = create<JulfState>((set, get) => {
     command: async (input) => {
       const { transport, snapshot } = get();
       if (!transport || !snapshot) return;
-      const body: JulfCommandBody = {
+      const body: JolfCommandBody = {
         type: input.type,
         gameId: GAME_ID,
         revision: snapshot.revision,

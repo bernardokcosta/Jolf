@@ -13,7 +13,7 @@ describe('LocalTransport (dev)', () => {
 
     snap = await transport.sendCommand({
       type: 'start',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
     });
     expect(snap.phase).toBe('playing');
@@ -21,7 +21,7 @@ describe('LocalTransport (dev)', () => {
 
     snap = await transport.sendCommand({
       type: 'shoot',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
       angleRad: 0,
       power: 0,
@@ -36,7 +36,7 @@ describe('LocalTransport (dev)', () => {
   it('rejeita comando inválido com TransportError', async () => {
     const transport = new LocalTransport();
     await expect(
-      transport.sendCommand({ type: 'explode', gameId: 'julf' }),
+      transport.sendCommand({ type: 'explode', gameId: 'jolf' }),
     ).rejects.toThrow(/invalid_body/);
     transport.dispose();
   });

@@ -1,4 +1,4 @@
-# AGENTS.md — JULF (Jolf)
+# AGENTS.md — JOLF (Jolf)
 
 Original, self-hosted 3D mini golf game for 2–6 players (`AGPL-3.0-only`). Built as a runtime plugin for [Veyvox](https://github.com/bernardokcosta/veyvox) voice channels and playable standalone (solo vs bot) in the browser via GitHub Pages. TypeScript strict monorepo: pnpm 10 workspaces, Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
@@ -9,18 +9,18 @@ pnpm install
 pnpm typecheck                        # tsc --noEmit across engine, server-plugin, web
 pnpm test                             # Vitest across all packages
 pnpm build                            # engine → server-plugin (esbuild) → web (vite); order matters
-pnpm --filter @julf/web build:pages   # standalone GitHub Pages build (--base=/Jolf/)
-pnpm pack:plugin                      # packs dist/julf-plugin-<version>.tar.gz + updates manifest.json
+pnpm --filter @jolf/web build:pages   # standalone GitHub Pages build (--base=/Jolf/)
+pnpm pack:plugin                      # packs dist/jolf-plugin-<version>.tar.gz + updates manifest.json
 ```
 
-CI (`ci.yml`) runs `typecheck`, `test`, `build`, `pack:plugin`, then `build:pages` on Node 24 (pack before pages because the Pages build overwrites `web/dist` and the pack guard rejects it). Tagging `v*` triggers `release.yml`, which uploads `julf-plugin-<version>.tar.gz` to GitHub Releases. Pushing to `main` triggers `pages.yml` to deploy `https://bernardokcosta.github.io/Jolf/`.
+CI (`ci.yml`) runs `typecheck`, `test`, `build`, `pack:plugin`, then `build:pages` on Node 24 (pack before pages because the Pages build overwrites `web/dist` and the pack guard rejects it). Tagging `v*` triggers `release.yml`, which uploads `jolf-plugin-<version>.tar.gz` to GitHub Releases. Pushing to `main` triggers `pages.yml` to deploy `https://bernardokcosta.github.io/Jolf/`.
 
 ## Layout
 
 ```text
-packages/engine/        — Pure deterministic physics, procedural hole generator, match rules (@julf/engine)
-packages/server-plugin/ — VeyvoxGameServerPlugin adapter bundled to single-file dist/server.mjs (@julf/server-plugin)
-packages/web/           — React 19 + Vite + Tailwind 3 + Zustand 5 + Three.js UI (@julf/web)
+packages/engine/        — Pure deterministic physics, procedural hole generator, match rules (@jolf/engine)
+packages/server-plugin/ — VeyvoxGameServerPlugin adapter bundled to single-file dist/server.mjs (@jolf/server-plugin)
+packages/web/           — React 19 + Vite + Tailwind 3 + Zustand 5 + Three.js UI (@jolf/web)
                           src/transport/veyvoxBridge.ts  (opaque iframe postMessage bridge)
                           src/transport/localTransport.ts (standalone solo vs bot, in-browser engine)
 scripts/pack-plugin.mjs — Deterministic USTAR/PAX .tar.gz packager + manifest.json updater
@@ -42,4 +42,4 @@ assets/                 — source art; the served copy lives in packages/web/pu
 - **TypeScript strict, no `any` in engine/server code. Complete implementations only** — no placeholders or TODO stubs.
 - **License compatibility:** `AGPL-3.0-only`. Any new dependency must be permissive (`MIT`/`ISC`/`Apache-2.0`/`BSD`) or weak-copyleft at arm's length.
 - **Server is the authority:** clients only send `{angleRad, power}` + revision; never trust client-supplied positions or scores.
-- **Release checklist:** `pnpm typecheck` + `pnpm test` + `pnpm build` + `pnpm --filter @julf/web build:pages` + `pnpm pack:plugin` all exit 0 before tagging a new `vX.Y.Z` release (then rebuild normal + repack so the committed `manifest.json` matches the plugin build).
+- **Release checklist:** `pnpm typecheck` + `pnpm test` + `pnpm build` + `pnpm --filter @jolf/web build:pages` + `pnpm pack:plugin` all exit 0 before tagging a new `vX.Y.Z` release (then rebuild normal + repack so the committed `manifest.json` matches the plugin build).

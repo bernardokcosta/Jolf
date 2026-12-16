@@ -1,4 +1,4 @@
-JULF — PACOTE DE ASSETS DE MINIGOLFE
+JOLF — PACOTE DE ASSETS DE MINIGOLFE
 ===================================
 31 imagens PNG originais, sem texto, logotipos ou marcas d’água.
 Conteúdo do ZIP: 15 texturas, 13 sprites, 1 panorama de céu, 2 artes de UI e este README (32 arquivos no total).

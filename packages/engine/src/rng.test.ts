@@ -3,8 +3,8 @@ import { SeededRng, hashSeed } from './rng.js';
 
 describe('SeededRng', () => {
   it('produz a mesma sequência para a mesma seed', () => {
-    const a = new SeededRng('julf-hole-1');
-    const b = new SeededRng('julf-hole-1');
+    const a = new SeededRng('jolf-hole-1');
+    const b = new SeededRng('jolf-hole-1');
     const seqA = Array.from({ length: 20 }, () => a.next());
     const seqB = Array.from({ length: 20 }, () => b.next());
     expect(seqA).toEqual(seqB);

@@ -1,10 +1,10 @@
-/** Tipos base da engine do JULF (física 2.5D no plano XZ). */
+/** Tipos base da engine do JOLF (física 2.5D no plano XZ). */
 
 export type PlayerId = string;
 
 /** Limites de jogadores por sala (contrato com o manifest.json). */
-export const JULF_MIN_PLAYERS = 2;
-export const JULF_MAX_PLAYERS = 6;
+export const JOLF_MIN_PLAYERS = 2;
+export const JOLF_MAX_PLAYERS = 6;
 
 export interface Point2 {
   /** Eixo X do mundo. */

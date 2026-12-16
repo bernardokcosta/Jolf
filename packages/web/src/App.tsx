@@ -1,4 +1,4 @@
-import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JULF_MAX_PLAYERS } from '@julf/engine';
+import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JOLF_MAX_PLAYERS } from '@jolf/engine';
 import { useEffect, useMemo, useState } from 'react';
 import {
   IconCheck,
@@ -17,8 +17,8 @@ import { SkinModal } from './components/SkinModal';
 import { StandaloneLobby } from './components/StandaloneLobby';
 import { getLanguageDirection, normalizeLanguage } from './i18n/languages';
 import { getTranslations, type TranslationStrings } from './i18n/translations';
-import { syncBackgroundMusic, useJulfPreferences } from './stores/julfPreferences';
-import { useJulfStore } from './stores/julfStore';
+import { syncBackgroundMusic, useJolfPreferences } from './stores/jolfPreferences';
+import { useJolfStore } from './stores/jolfStore';
 import { preloadCourseTextures } from './three/buildCourse';
 import { GameCanvas } from './three/GameCanvas';
 import { normalizeRoomCode } from './transport/standaloneP2P';
@@ -66,23 +66,23 @@ function errorText(t: TranslationStrings, code: string | null): string | null {
 }
 
 export function App() {
-  const snapshot = useJulfStore((s) => s.snapshot);
-  const context = useJulfStore((s) => s.context);
-  const loading = useJulfStore((s) => s.loading);
-  const standaloneMenu = useJulfStore((s) => s.standaloneMenu);
-  const connecting = useJulfStore((s) => s.connecting);
-  const disconnectNotice = useJulfStore((s) => s.disconnectNotice);
-  const error = useJulfStore((s) => s.error);
-  const pending = useJulfStore((s) => s.pending);
-  const aimPower = useJulfStore((s) => s.aimPower);
-  const cameraMode = useJulfStore((s) => s.cameraMode);
-  const command = useJulfStore((s) => s.command);
-  const toggleCameraMode = useJulfStore((s) => s.toggleCameraMode);
+  const snapshot = useJolfStore((s) => s.snapshot);
+  const context = useJolfStore((s) => s.context);
+  const loading = useJolfStore((s) => s.loading);
+  const standaloneMenu = useJolfStore((s) => s.standaloneMenu);
+  const connecting = useJolfStore((s) => s.connecting);
+  const disconnectNotice = useJolfStore((s) => s.disconnectNotice);
+  const error = useJolfStore((s) => s.error);
+  const pending = useJolfStore((s) => s.pending);
+  const aimPower = useJolfStore((s) => s.aimPower);
+  const cameraMode = useJolfStore((s) => s.cameraMode);
+  const command = useJolfStore((s) => s.command);
+  const toggleCameraMode = useJolfStore((s) => s.toggleCameraMode);
 
-  const languagePref = useJulfPreferences((s) => s.language);
-  const musicEnabled = useJulfPreferences((s) => s.musicEnabled);
-  const musicVolume = useJulfPreferences((s) => s.musicVolume);
-  const ballSkin = useJulfPreferences((s) => s.ballSkin);
+  const languagePref = useJolfPreferences((s) => s.language);
+  const musicEnabled = useJolfPreferences((s) => s.musicEnabled);
+  const musicVolume = useJolfPreferences((s) => s.musicVolume);
+  const ballSkin = useJolfPreferences((s) => s.ballSkin);
 
   const isVeyvox = context?.mode === 'veyvox';
   const effectiveLang = useMemo(() => {
@@ -137,7 +137,7 @@ export function App() {
   }, [effectiveLang, dir]);
 
   useEffect(() => {
-    void useJulfStore.getState().init();
+    void useJolfStore.getState().init();
     preloadCourseTextures();
   }, []);
 
@@ -209,8 +209,8 @@ export function App() {
           disconnectNotice={disconnectNotice}
           connecting={connecting}
           error={errorText(t, error)}
-          onCreateRoom={(name) => void useJulfStore.getState().createStandaloneRoom(name)}
-          onJoinRoom={(name, code) => void useJulfStore.getState().joinStandaloneRoom(name, code)}
+          onCreateRoom={(name) => void useJolfStore.getState().createStandaloneRoom(name)}
+          onJoinRoom={(name, code) => void useJolfStore.getState().joinStandaloneRoom(name, code)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenSkins={() => setSkinsOpen(true)}
         />
@@ -232,8 +232,8 @@ export function App() {
   const canAddBot =
     isHost &&
     snapshot?.phase === 'lobby' &&
-    activePlayers.length < JULF_MAX_PLAYERS;
-  const canViewRanking = !!context?.capabilities.ranking && !!useJulfStore.getState().transport?.readRanking;
+    activePlayers.length < JOLF_MAX_PLAYERS;
+  const canViewRanking = !!context?.capabilities.ranking && !!useJolfStore.getState().transport?.readRanking;
 
   const standings =
     snapshot && snapshot.phase === 'finished' ? computeStandings(snapshot.players) : null;
@@ -370,7 +370,7 @@ export function App() {
             <button
               type="button"
               className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-white/15"
-              onClick={() => useJulfStore.getState().transport?.minimize()}
+              onClick={() => useJolfStore.getState().transport?.minimize()}
             >
               {t.minimize}
             </button>
@@ -380,11 +380,11 @@ export function App() {
             className="glass rounded-xl px-3 py-2 text-xs font-bold shadow transition hover:bg-rose-600/80"
             onClick={() => {
               if (!myInRoom) {
-                useJulfStore.getState().transport?.leaveRoom();
+                useJolfStore.getState().transport?.leaveRoom();
                 return;
               }
               void command({ type: 'leave' }).finally(() => {
-                useJulfStore.getState().transport?.leaveRoom();
+                useJolfStore.getState().transport?.leaveRoom();
               });
             }}
           >
@@ -461,7 +461,7 @@ export function App() {
               <button
                 type="button"
                 className="pointer-events-auto rounded-full bg-accent-primary px-5 py-2 text-sm font-black text-black shadow-lg"
-                onClick={() => void useJulfStore.getState().join()}
+                onClick={() => void useJolfStore.getState().join()}
               >
                 {t.rejoin}
               </button>
@@ -544,7 +544,7 @@ export function App() {
               <div>
                 <h1 className="text-2xl font-black tracking-wide">{t.lobbyTitle}</h1>
                 <p className="mt-0.5 text-xs text-txt-secondary">
-                  {t.holesMatch} · {activePlayers.length}/{JULF_MAX_PLAYERS} · {t.playersCount}
+                  {t.holesMatch} · {activePlayers.length}/{JOLF_MAX_PLAYERS} · {t.playersCount}
                 </p>
               </div>
               {context?.roomCode && (
@@ -629,7 +629,7 @@ export function App() {
                   className="flex-1 rounded-xl border border-dashed border-white/25 bg-white/5 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-white/15 disabled:opacity-40"
                   onClick={() => void command({ type: 'addBot' })}
                 >
-                  {t.addBot} ({activePlayers.length}/{JULF_MAX_PLAYERS})
+                  {t.addBot} ({activePlayers.length}/{JOLF_MAX_PLAYERS})
                 </button>
               )}
             </div>
@@ -731,7 +731,7 @@ export function App() {
                 <button
                   type="button"
                   className="flex-1 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/25"
-                  onClick={() => useJulfStore.getState().transport?.leaveRoom()}
+                  onClick={() => useJolfStore.getState().transport?.leaveRoom()}
                 >
                   {t.backToMenu}
                 </button>
@@ -771,7 +771,7 @@ export function App() {
           <button
             type="button"
             className="rounded-xl bg-accent-primary px-4 py-2 text-sm font-black text-black"
-            onClick={() => void useJulfStore.getState().join()}
+            onClick={() => void useJolfStore.getState().join()}
           >
             {t.joinRetry}
           </button>

@@ -1,28 +1,28 @@
-import type { JulfSnapshot } from '@julf/engine';
+import type { JolfSnapshot } from '@jolf/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalTransport } from '../transport/localTransport';
-import type { JulfTransport } from '../transport/types';
-import { useJulfStore } from './julfStore';
+import type { JolfTransport } from '../transport/types';
+import { useJolfStore } from './jolfStore';
 
-describe('julfStore.join', () => {
+describe('jolfStore.join', () => {
   it('already_member recarrega o estado em vez de travar no erro', async () => {
     const transport = new LocalTransport();
-    useJulfStore.setState({
+    useJolfStore.setState({
       transport,
       context: await transport.ready(),
       snapshot: null,
       error: null,
     });
     // O host local já é membro: join volta already_member -> load() resolve.
-    const ok = await useJulfStore.getState().join();
+    const ok = await useJolfStore.getState().join();
     expect(ok).toBe(true);
-    expect(useJulfStore.getState().snapshot?.phase).toBe('lobby');
-    expect(useJulfStore.getState().error).toBeNull();
-    useJulfStore.getState().dispose();
+    expect(useJolfStore.getState().snapshot?.phase).toBe('lobby');
+    expect(useJolfStore.getState().error).toBeNull();
+    useJolfStore.getState().dispose();
   });
 
   it('load em partida comigo marcado left dispara join automático', async () => {
-    const base: JulfSnapshot = {
+    const base: JolfSnapshot = {
       roomId: 'r1',
       phase: 'playing',
       revision: 5,
@@ -50,12 +50,12 @@ describe('julfStore.join', () => {
       lastShot: null,
       turnDeadlineAt: null,
     };
-    const joined: JulfSnapshot = {
+    const joined: JolfSnapshot = {
       ...base,
       revision: 6,
       players: base.players.map((p) => ({ ...p, left: false })),
     };
-    const transport: JulfTransport = {
+    const transport: JolfTransport = {
       mode: 'veyvox',
       ready: async () => {
         throw new Error('não usado');
@@ -72,7 +72,7 @@ describe('julfStore.join', () => {
       minimize: vi.fn(),
       dispose: vi.fn(),
     };
-    useJulfStore.setState({
+    useJolfStore.setState({
       transport,
       context: {
         mode: 'veyvox',
@@ -92,10 +92,10 @@ describe('julfStore.join', () => {
       snapshot: null,
       error: null,
     });
-    await useJulfStore.getState().load();
+    await useJolfStore.getState().load();
     await vi.waitFor(() => {
-      expect(useJulfStore.getState().snapshot?.players[0]?.left).toBe(false);
+      expect(useJolfStore.getState().snapshot?.players[0]?.left).toBe(false);
     });
-    useJulfStore.getState().dispose();
+    useJolfStore.getState().dispose();
   });
 });

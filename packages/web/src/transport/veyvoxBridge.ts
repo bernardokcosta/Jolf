@@ -1,11 +1,11 @@
-import type { JulfSnapshot } from '@julf/engine';
+import type { JolfSnapshot } from '@jolf/engine';
 import {
   TransportError,
-  type JulfCommandBody,
-  type JulfHostContextState,
-  type JulfRankingPage,
-  type JulfStorageBridge,
-  type JulfTransport,
+  type JolfCommandBody,
+  type JolfHostContextState,
+  type JolfRankingPage,
+  type JolfStorageBridge,
+  type JolfTransport,
 } from './types';
 
 /**
@@ -70,17 +70,17 @@ interface PendingStorage {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
-export class VeyvoxBridgeTransport implements JulfTransport {
+export class VeyvoxBridgeTransport implements JolfTransport {
   readonly mode = 'veyvox' as const;
-  private context: JulfHostContextState | null = null;
-  private readyPromise: Promise<JulfHostContextState>;
-  private resolveReady!: (ctx: JulfHostContextState) => void;
+  private context: JolfHostContextState | null = null;
+  private readyPromise: Promise<JolfHostContextState>;
+  private resolveReady!: (ctx: JolfHostContextState) => void;
   private rejectReady!: (err: Error) => void;
   private nextRequestId = 1;
   private readonly pendingApi = new Map<string, PendingApi>();
   private readonly pendingStorage = new Map<string, PendingStorage>();
   private readonly invalidationListeners = new Set<() => void>();
-  private readonly contextListeners = new Set<(ctx: JulfHostContextState) => void>();
+  private readonly contextListeners = new Set<(ctx: JolfHostContextState) => void>();
   private readonly hostWindow: Window;
   private readonly targetWindow: Window;
   private disposed = false;
@@ -88,7 +88,7 @@ export class VeyvoxBridgeTransport implements JulfTransport {
   constructor(hostWindow: Window = window, targetWindow: Window = window.parent) {
     this.hostWindow = hostWindow;
     this.targetWindow = targetWindow;
-    this.readyPromise = new Promise<JulfHostContextState>((resolve, reject) => {
+    this.readyPromise = new Promise<JolfHostContextState>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
     });
@@ -215,7 +215,7 @@ export class VeyvoxBridgeTransport implements JulfTransport {
     });
   }
 
-  readonly storage: JulfStorageBridge = {
+  readonly storage: JolfStorageBridge = {
     get: (key: string): Promise<string | null> => {
       if (this.disposed) return Promise.resolve(null);
       const requestId = `stg_${this.nextRequestId++}`;
@@ -234,24 +234,24 @@ export class VeyvoxBridgeTransport implements JulfTransport {
     },
   };
 
-  ready(): Promise<JulfHostContextState> {
+  ready(): Promise<JolfHostContextState> {
     return this.readyPromise;
   }
 
-  getContext(): JulfHostContextState | null {
+  getContext(): JolfHostContextState | null {
     return this.context;
   }
 
-  readState(): Promise<JulfSnapshot> {
-    return this.apiRequest<JulfSnapshot>('state', 'GET');
+  readState(): Promise<JolfSnapshot> {
+    return this.apiRequest<JolfSnapshot>('state', 'GET');
   }
 
-  sendCommand(body: JulfCommandBody): Promise<JulfSnapshot> {
-    return this.apiRequest<JulfSnapshot>('command', 'POST', body);
+  sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
+    return this.apiRequest<JolfSnapshot>('command', 'POST', body);
   }
 
-  readRanking(limit: number, offset: number): Promise<JulfRankingPage> {
-    return this.apiRequest<JulfRankingPage>('ranking', 'GET', undefined, {
+  readRanking(limit: number, offset: number): Promise<JolfRankingPage> {
+    return this.apiRequest<JolfRankingPage>('ranking', 'GET', undefined, {
       limit: String(limit),
       offset: String(offset),
     });
@@ -264,7 +264,7 @@ export class VeyvoxBridgeTransport implements JulfTransport {
     };
   }
 
-  onContextChanged(listener: (ctx: JulfHostContextState) => void): () => void {
+  onContextChanged(listener: (ctx: JolfHostContextState) => void): () => void {
     this.contextListeners.add(listener);
     return () => {
       this.contextListeners.delete(listener);

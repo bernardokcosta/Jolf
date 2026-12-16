@@ -22,7 +22,7 @@ importers:
 
   packages/server-plugin:
     dependencies:
-      '@julf/engine':
+      '@jolf/engine':
         specifier: workspace:*
         version: link:../engine
     devDependencies:
@@ -32,7 +32,7 @@ importers:
 
   packages/web:
     dependencies:
-      '@julf/engine':
+      '@jolf/engine':
         specifier: workspace:*
         version: link:../engine
       peerjs:

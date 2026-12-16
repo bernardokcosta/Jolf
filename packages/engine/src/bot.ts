@@ -9,7 +9,7 @@ import {
 import type { Point2 } from './types.js';
 
 /**
- * IA determinística de bots com 6 personalidades distintas para o JULF.
+ * IA determinística de bots com 6 personalidades distintas para o JOLF.
  *
  * Cada bot tem estilo próprio (preciso, tabelas/rebote, agressivo, provocador
  * que tenta empurrar adversários, estrategista que busca linha de visão pro

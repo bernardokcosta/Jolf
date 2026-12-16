@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  JulfError,
-  JulfMatch,
+  JolfError,
+  JolfMatch,
   computeStandings,
-  type JulfStanding,
+  type JolfStanding,
 } from './match.js';
 
 function setup(voice: string[] | null = null) {
   let now = 1_000_000;
   const changed = vi.fn();
-  const finishes: JulfStanding[][] = [];
-  const match = new JulfMatch('room-1', 'chan-1', { userId: 'host', name: 'Host' }, {
+  const finishes: JolfStanding[][] = [];
+  const match = new JolfMatch('room-1', 'chan-1', { userId: 'host', name: 'Host' }, {
     now: () => now,
     present: (userId) => voice === null || voice.includes(userId),
     changed,
@@ -34,13 +34,13 @@ const code = (fn: () => unknown) => {
   try {
     fn();
   } catch (e) {
-    expect(e).toBeInstanceOf(JulfError);
-    return (e as JulfError).code;
+    expect(e).toBeInstanceOf(JolfError);
+    return (e as JolfError).code;
   }
-  throw new Error('esperava JulfError');
+  throw new Error('esperava JolfError');
 };
 
-describe('JulfMatch', () => {
+describe('JolfMatch', () => {
   it('lobby: join exige voz, lotação e entrada', () => {
     const { match, join } = setup(['host', 'u2']);
     expect(code(() => join('u3'))).toBe('game_voice_required');
@@ -56,7 +56,7 @@ describe('JulfMatch', () => {
       code(() =>
         match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: solo.revision }),
       ),
-    ).toBe('julf_min_players');
+    ).toBe('jolf_min_players');
 
     join('u2');
     const snap = join('u3');
@@ -64,12 +64,12 @@ describe('JulfMatch', () => {
       code(() =>
         match.command({ userId: 'u2', name: 'u2' }, { type: 'start', revision: snap.revision }),
       ),
-    ).toBe('julf_not_host');
+    ).toBe('jolf_not_host');
     expect(
       code(() =>
         match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: 999 }),
       ),
-    ).toBe('julf_stale_revision');
+    ).toBe('jolf_stale_revision');
 
     const started = match.command(
       { userId: 'host', name: 'Host' },
@@ -95,7 +95,7 @@ describe('JulfMatch', () => {
           { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0.3 },
         ),
       ),
-    ).toBe('julf_not_your_turn');
+    ).toBe('jolf_not_your_turn');
 
     snap = match.command(
       { userId: 'host', name: 'Host' },
@@ -321,7 +321,7 @@ describe('JulfMatch', () => {
 
   it('changed() enxerga o próximo currentPlayerId após shoot (sem desync de turno)', () => {
     let seenTurnInCallback: string | null = null;
-    const match = new JulfMatch('room-sync', 'chan-1', { userId: 'host', name: 'Host' }, {
+    const match = new JolfMatch('room-sync', 'chan-1', { userId: 'host', name: 'Host' }, {
       now: () => 1000,
       present: () => true,
       changed: () => {
@@ -359,7 +359,7 @@ describe('JulfMatch', () => {
           { type: 'addBot', revision: snap.revision },
         ),
       ),
-    ).toBe('julf_room_full');
+    ).toBe('jolf_room_full');
 
     const botId = snap.players.find((p) => p.isBot)!.userId;
     snap = match.command(

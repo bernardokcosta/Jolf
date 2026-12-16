@@ -7,14 +7,14 @@ import {
   movingWallSegment,
   simulateShot,
   type Hole,
-  type JulfShotEvent,
-  type JulfSnapshot,
+  type JolfShotEvent,
+  type JolfSnapshot,
   type Point2,
-} from '@julf/engine';
+} from '@jolf/engine';
 import * as THREE from 'three';
 import { useEffect, useRef } from 'react';
-import { useJulfStore } from '../stores/julfStore';
-import { playSfx } from '../stores/julfPreferences';
+import { useJolfStore } from '../stores/jolfStore';
+import { playSfx } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
 import {
   buildBallHat,
@@ -88,7 +88,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     aimRing: THREE.Mesh;
     trail: THREE.Points;
     anim: AnimState | null;
-    animQueue: JulfShotEvent[];
+    animQueue: JolfShotEvent[];
     handledShotId: number;
     aimDirty: boolean;
     aimAngle: number | undefined;
@@ -105,6 +105,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     camYaw: number;
     camZoom: number;
     camInitialized: boolean;
+    introSkipped: boolean;
+    postShotHold: { pos: Point2; untilMs: number } | null;
     flagBaseY: number;
   } | null>(null);
 
@@ -238,7 +240,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       trail,
       anim: null,
       animQueue: [],
-      handledShotId: useJulfStore.getState().snapshot?.lastShot?.id ?? 0,
+      handledShotId: useJolfStore.getState().snapshot?.lastShot?.id ?? 0,
       aimDirty: false,
       aimAngle: undefined,
       dragging: false,
@@ -254,6 +256,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       camYaw: -0.65,
       camZoom: 1.0,
       camInitialized: false,
+      introSkipped: false,
+      postShotHold: null,
       flagBaseY: 0,
     };
     threeRef.current = state;
@@ -298,7 +302,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       scene.fog = new THREE.Fog(p.fog, 48, 145);
     };
 
-    const rebuildTo = (snapNow: JulfSnapshot) => {
+    const rebuildTo = (snapNow: JolfSnapshot) => {
       if (!snapNow.holeSeed) return;
       const key = `${snapNow.holeSeed}:${snapNow.holeIndex}`;
       if (state.course) {
@@ -323,6 +327,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       const dz = hole.cup.pos.z - hole.tee.z;
       state.camYaw = Math.atan2(-dx, -dz) + 0.35;
       state.camZoom = 1.0;
+      state.introSkipped = false;
+      state.postShotHold = null;
       // Começa o pan suave a partir do cup voltando para o tee.
       state.camTarget.set(hole.cup.pos.x, cupY, hole.cup.pos.z);
       if (!state.camInitialized) {
@@ -353,10 +359,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       }
     };
 
-    const startNextAnim = (course: NonNullable<typeof state.course>, nowMs: number) => {
-      if (state.anim || state.animQueue.length === 0) return;
+    const startNextAnim = (course: NonNullable<typeof state.course>, nowMs: number): AnimState | null => {
+      if (state.anim || state.animQueue.length === 0) return state.anim;
       const next = state.animQueue.shift()!;
-      if (next.holeIndex !== course.holeIndex) return;
+      if (next.holeIndex !== course.holeIndex) return null;
       const sweeperTime0 = next.sweeperTime0 ?? state.sweeperClock;
       state.ballCache.set(next.userId, { ...next.from });
       if (next.otherBalls) {
@@ -387,8 +393,11 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         otherTrajectories,
         startedAt: nowMs,
       };
+      state.introSkipped = true;
+      state.postShotHold = null;
       spawnBurst(state, next.from, 'sprites/dust_puff.webp', 1.6);
-      playSfx('shot', useJulfStore.getState().context?.audio);
+      playSfx('shot', useJolfStore.getState().context?.audio);
+      return state.anim;
     };
 
     const clock = new THREE.Clock();
@@ -401,7 +410,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       prevElapsed = t;
       const nowMs = performance.now();
 
-      const store = useJulfStore.getState();
+      const store = useJolfStore.getState();
       const snap = store.snapshot;
       if (snap && snap.serverNow !== undefined && snap.revision !== state.lastSyncedRevision) {
         const rawOffset = snap.serverNow - Date.now();
@@ -543,11 +552,11 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         }
         // Anéis pulsantes de campos magnéticos (encolhem se atraem, expandem se repelem!)
         for (const mr of course.magnetRings) {
-          const cycle = (t * 0.75 + mr.phase) % 1;
+          const cycle = (t * 0.95 + mr.phase) % 1;
           const k = mr.attract ? 1 - cycle : cycle;
-          const s = 0.25 + k * 1.65;
+          const s = 0.22 + k * 1.72;
           mr.mesh.scale.set(s, s, 1);
-          (mr.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(cycle * Math.PI) * 0.72;
+          (mr.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(cycle * Math.PI) * 0.82;
         }
         // Chevrons das faixas turbo deslizam continuamente
         for (const bTex of course.boostTextures) {
@@ -556,7 +565,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       }
 
       // 4. Avança animação da bola + posiciona todas as bolas.
-      let focusBallPos: Point2 | null = null;
+      let shooterFocusPos: Point2 | null = null;
+      let currentPlayerFocusPos: Point2 | null = null;
       let minDistToCup = Infinity;
 
       if (snap && course) {
@@ -592,8 +602,15 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
               spawnBurst(state, endPt, 'sprites/sparkle.webp', 2.8);
               playSfx('hole', store.context?.audio);
             }
-            // Se houver outra tacada na fila, começa no próximo ciclo.
-            startNextAnim(course, nowMs);
+            if (endPt) {
+              state.postShotHold = { pos: { ...endPt }, untilMs: nowMs + 550 };
+            }
+            // Se houver outra tacada na fila, começa já neste frame (zero salto de câmera!).
+            const nextAnim = startNextAnim(course, nowMs);
+            if (nextAnim && nextAnim.trajectory.length > 0) {
+              animPos = { ...nextAnim.trajectory[0]! };
+              animUser = nextAnim.userId;
+            }
           } else {
             const i0 = Math.max(0, Math.min(traj.length - 1, Math.floor(idxFloat)));
             const frac = Math.max(0, idxFloat - i0);
@@ -757,10 +774,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const dCup = Math.hypot(px - course.hole.cup.pos.x, pz - course.hole.cup.pos.z);
           if (dCup < minDistToCup) minDistToCup = dCup;
 
-          if (isAnimating) {
-            focusBallPos = { x: px, z: pz };
-          } else if (!focusBallPos && snap.currentPlayerId === player.userId) {
-            focusBallPos = { x: px, z: pz };
+          if (animUser === player.userId && animPos !== null) {
+            shooterFocusPos = { x: px, z: pz };
+          } else if (snap.currentPlayerId === player.userId) {
+            currentPlayerFocusPos = { x: px, z: pz };
           }
         });
 
@@ -819,7 +836,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           desiredTarget.set(cx, 0, cz);
           desiredDist = (Math.max(bw, bd) * 1.48 + 7) * state.camZoom;
           desiredEl = 0.96;
-        } else if (introAge < 1.0 && !state.anim && !state.dragging) {
+        } else if (introAge < 1.0 && !state.introSkipped && !state.anim && !state.dragging) {
           // Pan inicial rápido do buraco de volta pro tee (mostra onde está o objetivo!)
           const k = Math.min(1, introAge / 1.0);
           const ease = k * k * (3 - 2 * k);
@@ -829,9 +846,16 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           desiredDist = 15.5 * state.camZoom;
           desiredEl = 0.72;
         } else {
-          const anchor = focusBallPos ?? hole.tee;
-          let tx = anchor.x;
-          let tz = anchor.z;
+          if (state.postShotHold && (nowMs >= state.postShotHold.untilMs || state.dragging)) {
+            state.postShotHold = null;
+          }
+          const anchor =
+            shooterFocusPos ??
+            state.postShotHold?.pos ??
+            currentPlayerFocusPos ??
+            hole.tee;
+          const tx = anchor.x;
+          const tz = anchor.z;
           // Quando está mirando, dá um zoom suave mantendo a bola estável no centro (sem puxar a câmera!).
           if (state.dragging && aimState.current) {
             desiredDist = 11.8 * state.camZoom;
@@ -852,7 +876,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           desiredTarget.z + Math.cos(state.camYaw) * Math.cos(desiredEl) * desiredDist,
         );
 
-        const smooth = 1 - Math.exp(-dt * (state.dragging ? 8 : 5.5));
+        const followRate = state.anim ? 11 : state.dragging ? 8.5 : 6;
+        const smooth = 1 - Math.exp(-dt * followRate);
         state.camTarget.lerp(desiredTarget, smooth);
         state.camPos.lerp(desiredPos, smooth);
         camera.position.copy(state.camPos);
@@ -901,7 +926,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     };
 
     const canAim = (): { ball: Point2 } | null => {
-      const { snapshot: snap, context, pending } = useJulfStore.getState();
+      const { snapshot: snap, context, pending } = useJolfStore.getState();
       if (!snap || !context || state.anim || state.animQueue.length > 0 || pending) return null;
       if (snap.phase !== 'playing' || snap.currentPlayerId !== context.userId) return null;
       const me = snap.players.find((p) => p.userId === context.userId);
@@ -936,6 +961,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         return;
       }
       state.dragging = true;
+      state.introSkipped = true;
+      state.postShotHold = null;
       state.dragStartScreen = { x: e.clientX, y: e.clientY };
       if (state.course) {
         groundPlane.constant = -heightAt(state.course.hole, aim.ball.x, aim.ball.z);
@@ -968,7 +995,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       if (pxLen < 8) {
         aimState.current = { angleRad: state.aimAngle ?? 0, power: 0 };
         state.aimDirty = true;
-        useJulfStore.getState().setAimPower(0);
+        useJolfStore.getState().setAimPower(0);
         return;
       }
 
@@ -986,7 +1013,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       aimState.current = { angleRad, power };
       state.aimAngle = angleRad;
       state.aimDirty = true;
-      useJulfStore.getState().setAimPower(power);
+      useJolfStore.getState().setAimPower(power);
     };
 
     const onUp = () => {
@@ -1001,10 +1028,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       const aim = aimState.current;
       state.preview.visible = false;
       state.previewVisible = false;
-      useJulfStore.getState().setAimPower(null);
+      useJolfStore.getState().setAimPower(null);
       aimState.current = null;
       if (aim && aim.power >= 0.03 && canAim()) {
-        void useJulfStore.getState().command({
+        void useJolfStore.getState().command({
           type: 'shoot',
           angleRad: aim.angleRad,
           power: aim.power,
@@ -1021,7 +1048,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === 'Tab' || e.code === 'KeyC') {
         e.preventDefault();
-        useJulfStore.getState().toggleCameraMode();
+        useJolfStore.getState().toggleCameraMode();
         return;
       }
       state.keysHeld.add(e.code);
@@ -1077,7 +1104,7 @@ function disposeGroup(group: THREE.Object3D): void {
 }
 
 function coincidentOffsets(
-  snap: JulfSnapshot,
+  snap: JolfSnapshot,
   ballCache: Map<string, Point2>,
   animUser: string | null,
   holedUsers: Set<string>,
@@ -1354,9 +1381,9 @@ function updatePreview(
     aimAngle: number | undefined;
     course: { hole: Hole } | null;
   },
-  snap: JulfSnapshot | null,
+  snap: JolfSnapshot | null,
 ): void {
-  const store = useJulfStore.getState();
+  const store = useJolfStore.getState();
   const power = store.aimPower;
   if (!state.course || !snap || power === null || power <= 0) {
     state.preview.visible = false;

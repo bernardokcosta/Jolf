@@ -1,12 +1,12 @@
 import {
   chooseBotShot,
   generateHole,
-  JulfError,
-  JulfMatch,
-  JULF_MAX_PLAYERS,
-  type JulfCommand,
-  type JulfSnapshot,
-} from '@julf/engine';
+  JolfError,
+  JolfMatch,
+  JOLF_MAX_PLAYERS,
+  type JolfCommand,
+  type JolfSnapshot,
+} from '@jolf/engine';
 import type {
   GameHostContext,
   GameRoomSummary,
@@ -16,7 +16,7 @@ import type {
 export type * from './hostTypes.js';
 
 /**
- * Adapter do contrato do Veyvox para a lógica pura JulfMatch (engine).
+ * Adapter do contrato do Veyvox para a lógica pura JolfMatch (engine).
  * Voz/perfis/progresso/notify vêm do host; regras moram na engine.
  * Padrão espelhado do Juno: erros com message=código, comandos com
  * gameId+revision, settleRound com retry no tick.
@@ -41,17 +41,17 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function parseRevision(body: Record<string, unknown>): number {
   const revision = body.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
-    throw new JulfError('invalid_body', 400);
+    throw new JolfError('invalid_body', 400);
   }
   return revision;
 }
 
-function parseCommand(body: unknown, gameId: string): JulfCommand {
-  if (!isPlainObject(body)) throw new JulfError('invalid_body', 400);
-  if (body.gameId !== gameId) throw new JulfError('invalid_body', 400);
+function parseCommand(body: unknown, gameId: string): JolfCommand {
+  if (!isPlainObject(body)) throw new JolfError('invalid_body', 400);
+  if (body.gameId !== gameId) throw new JolfError('invalid_body', 400);
   const type = body.type;
   if (typeof type !== 'string' || !COMMAND_TYPES.has(type)) {
-    throw new JulfError('invalid_body', 400);
+    throw new JolfError('invalid_body', 400);
   }
   switch (type) {
     case 'join':
@@ -73,14 +73,14 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
     case 'removeBot': {
       const botId = body.botId;
       if (typeof botId !== 'string' || !botId.trim()) {
-        throw new JulfError('invalid_body', 400);
+        throw new JolfError('invalid_body', 400);
       }
       return { type: 'removeBot', revision: parseRevision(body), botId };
     }
     case 'setSkin': {
       const skin = body.skin;
       if (typeof skin !== 'string' || !skin.trim()) {
-        throw new JulfError('invalid_body', 400);
+        throw new JolfError('invalid_body', 400);
       }
       return { type: 'setSkin', skin: skin.trim().slice(0, 96) };
     }
@@ -95,12 +95,12 @@ function parseCommand(body: unknown, gameId: string): JulfCommand {
         power < 0 ||
         power > 1
       ) {
-        throw new JulfError('invalid_body', 400);
+        throw new JolfError('invalid_body', 400);
       }
       return { type: 'shoot', revision: parseRevision(body), angleRad, power };
     }
     default:
-      throw new JulfError('invalid_body', 400);
+      throw new JolfError('invalid_body', 400);
   }
 }
 
@@ -123,27 +123,27 @@ function resolvePerson(
 const MAX_SETTLE_ATTEMPTS = 10;
 
 export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin {
-  const matches = new Map<string, JulfMatch>();
+  const matches = new Map<string, JolfMatch>();
   const settleAttempts = new Map<string, number>();
   const settleGaveUp = new Set<string>();
   const lastBotActAt = new Map<string, number>();
 
-  function assertRoomChannel(roomId: string, channelId: string): JulfMatch {
+  function assertRoomChannel(roomId: string, channelId: string): JolfMatch {
     const match = matches.get(roomId);
     if (!match || match.channelId !== channelId) {
-      throw new JulfError('game_room_not_found', 404);
+      throw new JolfError('game_room_not_found', 404);
     }
     return match;
   }
 
-  function drop(match: JulfMatch): void {
+  function drop(match: JolfMatch): void {
     matches.delete(match.roomId);
     settleAttempts.delete(match.roomId);
     settleGaveUp.delete(match.roomId);
     lastBotActAt.delete(match.roomId);
   }
 
-  function maybeDrop(match: JulfMatch): void {
+  function maybeDrop(match: JolfMatch): void {
     const snap = match.snapshot();
     const activeHumans = snap.players.filter((p) => !p.left && !p.isBot).length;
     if (match.activeCount !== 0 && activeHumans > 0) return;
@@ -164,7 +164,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     createRoom(channelId, userId) {
       const roomId = crypto.randomUUID();
       const person = resolvePerson(host, channelId, userId);
-      const match = new JulfMatch(roomId, channelId, person, {
+      const match = new JolfMatch(roomId, channelId, person, {
         now: () => Date.now(),
         present: (uid) => host.isUserInVoice(channelId, uid),
         changed: (roomListChanged) => host.notifyChannel(channelId, roomId, roomListChanged),
@@ -172,7 +172,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
           settleAttempts.set(roomId, (settleAttempts.get(roomId) ?? 0) + 1);
           const spaceId = host.getChannelSpaceId(channelId);
           if (!spaceId) {
-            host.log.warn('JULF settle sem spaceId; ranking pulado', { roomId, channelId });
+            host.log.warn('JOLF settle sem spaceId; ranking pulado', { roomId, channelId });
             return;
           }
           try {
@@ -191,7 +191,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               (s) => s.outcome === 'completed' && !botIds.has(s.userId),
             );
             if (eligible.length === 0) {
-              host.log.warn('JULF settle sem participantes elegíveis; pulado', { roomId });
+              host.log.warn('JOLF settle sem participantes elegíveis; pulado', { roomId });
               return;
             }
             const roundId =
@@ -212,7 +212,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               })),
             });
           } catch (error) {
-            host.log.error('JULF settlement failed; será retentado no tick', {
+            host.log.error('JOLF settlement failed; será retentado no tick', {
               roomId,
               error: error instanceof Error ? error.message : String(error),
             });
@@ -221,7 +221,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
         },
       });
       matches.set(roomId, match);
-      const snapshot: JulfSnapshot = match.snapshot();
+      const snapshot: JolfSnapshot = match.snapshot();
       return { roomId, result: snapshot };
     },
 
@@ -259,7 +259,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
           version: host.version,
           phase: snap.phase,
           playerCount: match.activeCount,
-          maxPlayers: JULF_MAX_PLAYERS,
+          maxPlayers: JOLF_MAX_PLAYERS,
           hostId: match.hostUserId,
           hostName: profile
             ? (profile.nickname ?? profile.displayName ?? profile.username)
@@ -323,7 +323,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               // acontece quando esvaziar (maybeDrop mais abaixo).
               if (!settleGaveUp.has(match.roomId)) {
                 settleGaveUp.add(match.roomId);
-                host.log.error('JULF settlement desistiu após tentativas; XP não liquidado', {
+                host.log.error('JOLF settlement desistiu após tentativas; XP não liquidado', {
                   roomId: match.roomId,
                 });
               }
@@ -333,7 +333,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
             try {
               match.notifyFinishIfNeeded();
             } catch (error) {
-              host.log.error('JULF settlement retry failed', {
+              host.log.error('JOLF settlement retry failed', {
                 roomId: match.roomId,
                 error: error instanceof Error ? error.message : String(error),
               });
@@ -341,7 +341,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
           }
           maybeDrop(match);
         } catch (error) {
-          host.log.error('JULF tick falhou numa sala; seguindo para as demais', {
+          host.log.error('JOLF tick falhou numa sala; seguindo para as demais', {
             roomId: match.roomId,
             error: error instanceof Error ? error.message : String(error),
           });

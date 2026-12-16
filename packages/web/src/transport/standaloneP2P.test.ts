@@ -87,7 +87,7 @@ describe('StandaloneP2P', () => {
     for (let i = 0; i < 4; i++) {
       snap = await host.sendCommand({
         type: 'addBot',
-        gameId: 'julf',
+        gameId: 'jolf',
         revision: snap.revision,
       });
     }
@@ -95,7 +95,7 @@ describe('StandaloneP2P', () => {
 
     snap = await host.sendCommand({
       type: 'start',
-      gameId: 'julf',
+      gameId: 'jolf',
       revision: snap.revision,
     });
     expect(snap.phase).toBe('playing');

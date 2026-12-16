@@ -293,4 +293,28 @@ describe('simulateShot', () => {
     const res = simulateShot(hole, { x: 2, z: 6 }, 0, 0.7);
     expect(res.endPos.x).toBeLessThan(6);
   });
+
+  it('magnet atrator curva nitidamente a trajetória da bola e assenta sem timeout', () => {
+    const plain = baseHole();
+    const withMagnet = baseHole({
+      magnets: [{ pos: { x: 8, z: 4.4 }, radius: 2.8, strength: 10 }],
+    });
+    const rPlain = simulateShot(plain, { x: 2, z: 6 }, 0, 0.55);
+    const rMag = simulateShot(withMagnet, { x: 2, z: 6 }, 0, 0.55);
+    expect(rMag.outcome).toBe('rest');
+    // A bola deve ser puxada nitidamente na direção do núcleo (z < 5.0 vs z = 6.0 sem magnet).
+    expect(rMag.endPos.z).toBeLessThan(rPlain.endPos.z - 0.8);
+  });
+
+  it('magnet repulsor desvia nitidamente a bola para fora do raio', () => {
+    const plain = baseHole();
+    const withRepulsor = baseHole({
+      magnets: [{ pos: { x: 8, z: 5.2 }, radius: 2.8, strength: -10 }],
+    });
+    const rPlain = simulateShot(plain, { x: 2, z: 6 }, 0, 0.55);
+    const rRep = simulateShot(withRepulsor, { x: 2, z: 6 }, 0, 0.55);
+    expect(rRep.outcome).toBe('rest');
+    // O repulsor em z=5.2 empurra a bola (que passa em z=6.0) fortemente para +z.
+    expect(rRep.endPos.z).toBeGreaterThan(rPlain.endPos.z + 0.8);
+  });
 });

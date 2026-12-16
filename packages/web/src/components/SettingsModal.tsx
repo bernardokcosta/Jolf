@@ -1,6 +1,6 @@
 import { availableLanguages, type SupportedLanguage } from '../i18n/languages';
 import type { TranslationStrings } from '../i18n/translations';
-import { playSfx, useJulfPreferences } from '../stores/julfPreferences';
+import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { IconMusic, IconSettings, IconVolume, IconX } from './Icons';
 
 interface SettingsModalProps {
@@ -10,16 +10,16 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
-  const language = useJulfPreferences((s) => s.language);
-  const setLanguage = useJulfPreferences((s) => s.setLanguage);
-  const musicEnabled = useJulfPreferences((s) => s.musicEnabled);
-  const setMusicEnabled = useJulfPreferences((s) => s.setMusicEnabled);
-  const musicVolume = useJulfPreferences((s) => s.musicVolume);
-  const setMusicVolume = useJulfPreferences((s) => s.setMusicVolume);
-  const sfxEnabled = useJulfPreferences((s) => s.sfxEnabled);
-  const setSfxEnabled = useJulfPreferences((s) => s.setSfxEnabled);
-  const sfxVolume = useJulfPreferences((s) => s.sfxVolume);
-  const setSfxVolume = useJulfPreferences((s) => s.setSfxVolume);
+  const language = useJolfPreferences((s) => s.language);
+  const setLanguage = useJolfPreferences((s) => s.setLanguage);
+  const musicEnabled = useJolfPreferences((s) => s.musicEnabled);
+  const setMusicEnabled = useJolfPreferences((s) => s.setMusicEnabled);
+  const musicVolume = useJolfPreferences((s) => s.musicVolume);
+  const setMusicVolume = useJolfPreferences((s) => s.setMusicVolume);
+  const sfxEnabled = useJolfPreferences((s) => s.sfxEnabled);
+  const setSfxEnabled = useJolfPreferences((s) => s.setSfxEnabled);
+  const sfxVolume = useJolfPreferences((s) => s.sfxVolume);
+  const setSfxVolume = useJolfPreferences((s) => s.setSfxVolume);
 
   return (
     <div

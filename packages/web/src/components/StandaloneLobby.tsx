@@ -6,7 +6,7 @@ import {
   type SupportedLanguage,
 } from '../i18n/languages';
 import { getTranslations } from '../i18n/translations';
-import { useJulfPreferences } from '../stores/julfPreferences';
+import { useJolfPreferences } from '../stores/jolfPreferences';
 import { normalizeRoomCode } from '../transport/standaloneP2P';
 import { IconPalette, IconSettings } from './Icons';
 
@@ -31,8 +31,8 @@ export function StandaloneLobby({
   onOpenSettings,
   onOpenSkins,
 }: StandaloneLobbyProps) {
-  const languagePref = useJulfPreferences((s) => s.language);
-  const setLanguage = useJulfPreferences((s) => s.setLanguage);
+  const languagePref = useJolfPreferences((s) => s.language);
+  const setLanguage = useJolfPreferences((s) => s.setLanguage);
   const effectiveLang =
     languagePref === 'auto'
       ? normalizeLanguage(typeof navigator !== 'undefined' ? navigator.language : 'pt-BR')
@@ -42,7 +42,7 @@ export function StandaloneLobby({
 
   const [name, setName] = useState(() => {
     try {
-      return localStorage.getItem('julf-standalone:nickname') || '';
+      return localStorage.getItem('jolf-standalone:nickname') || '';
     } catch {
       return '';
     }
@@ -52,7 +52,7 @@ export function StandaloneLobby({
   const saveName = (value: string) => {
     setName(value);
     try {
-      localStorage.setItem('julf-standalone:nickname', value);
+      localStorage.setItem('jolf-standalone:nickname', value);
     } catch {
       /* ignore */
     }

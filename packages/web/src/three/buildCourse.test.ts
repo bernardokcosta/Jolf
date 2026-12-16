@@ -1,4 +1,4 @@
-import { generateHole } from '@julf/engine';
+import { generateHole } from '@jolf/engine';
 import { describe, expect, it } from 'vitest';
 import { buildCourse } from './buildCourse';
 

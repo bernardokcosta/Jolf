@@ -1,6 +1,6 @@
 {
-  "name": "@julf/server-plugin",
-  "version": "0.4.0",
+  "name": "@jolf/server-plugin",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@julf/engine": "workspace:*"
+    "@jolf/engine": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "^0.25.4"

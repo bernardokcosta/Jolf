@@ -575,9 +575,12 @@ export function getPbrTextureSet(
   return variant;
 }
 
-/** Pré-aquece o cache procedural no lobby (rápido e 0 KB de rede). */
+let preloadStarted = false;
+
+/** Pré-aquece o cache procedural em fatias ociosas (1 textura por tick) para nunca travar o menu! */
 export function preloadPbrTextures(): void {
-  if (typeof document === 'undefined') return;
+  if (preloadStarted || typeof document === 'undefined' || !hasCanvas2D()) return;
+  preloadStarted = true;
   const ids: PbrSurfaceId[] = [
     'grassA',
     'grassB',
@@ -594,7 +597,23 @@ export function preloadPbrTextures(): void {
     'bark',
     'foliage',
   ];
-  for (const id of ids) {
-    getPbrTextureSet(id, 1, 1);
-  }
+  let idx = 0;
+  const scheduleNext = () => {
+    if (idx >= ids.length) return;
+    const run = () => {
+      const id = ids[idx++];
+      if (id && !pbrBaseCache.has(id)) {
+        getPbrTextureSet(id, 1, 1);
+      }
+      if (idx < ids.length) scheduleNext();
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(run, { timeout: 600 });
+    } else {
+      window.setTimeout(run, 32);
+    }
+  };
+  scheduleNext();
 }

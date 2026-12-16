@@ -53,6 +53,64 @@ function PlayerAvatar({
   );
 }
 
+function PowerMeter({ label }: { label: string }) {
+  const aimPower = useJolfStore((s) => s.aimPower);
+  if (aimPower === null) return null;
+  const pct = Math.round(aimPower * 100);
+  return (
+    <div className="glass-strong w-64 max-w-full rounded-2xl px-3.5 py-2.5 shadow-xl">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider">
+        <span>{label}</span>
+        <span className="font-mono text-accent-primary">{pct}%</span>
+      </div>
+      <div
+        className="h-3 overflow-hidden rounded-full bg-white/15"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        aria-label={label}
+      >
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500 transition-[width] duration-75"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TurnTimer({
+  deadlineAt,
+  clockOffsetMs,
+  myTurn,
+}: {
+  deadlineAt: number;
+  clockOffsetMs: number;
+  myTurn: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  const remainingMs = Math.max(0, deadlineAt - (nowMs + clockOffsetMs));
+  return (
+    <span
+      className={`ml-2 font-mono ${
+        remainingMs < 10_000
+          ? myTurn
+            ? 'text-red-900'
+            : 'text-rose-400'
+          : 'opacity-80'
+      }`}
+    >
+      {Math.floor(remainingMs / 1000 / 60)}:
+      {String(Math.floor((remainingMs / 1000) % 60)).padStart(2, '0')}
+    </span>
+  );
+}
+
 function errorText(t: TranslationStrings, code: string | null): string | null {
   if (!code) return null;
   if (code.includes('not_member')) return t.error_not_member;
@@ -79,7 +137,6 @@ export function App() {
   const disconnectNotice = useJolfStore((s) => s.disconnectNotice);
   const error = useJolfStore((s) => s.error);
   const pending = useJolfStore((s) => s.pending);
-  const aimPower = useJolfStore((s) => s.aimPower);
   const cameraMode = useJolfStore((s) => s.cameraMode);
   const command = useJolfStore((s) => s.command);
   const toggleCameraMode = useJolfStore((s) => s.toggleCameraMode);
@@ -98,7 +155,6 @@ export function App() {
   const t = useMemo(() => getTranslations(effectiveLang), [effectiveLang]);
   const dir = useMemo(() => getLanguageDirection(effectiveLang), [effectiveLang]);
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
   const [shotToast, setShotToast] = useState<string | null>(null);
@@ -123,11 +179,6 @@ export function App() {
     if (!snapshot?.holeSeed || snapshot.holeIndex <= 0) return null;
     return generateHole(snapshot.holeSeed, snapshot.holeIndex).hole.name ?? null;
   }, [snapshot?.holeSeed, snapshot?.holeIndex]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, []);
 
   // Compensa diferença de relógio (clock skew) entre o PC do jogador e o servidor Veyvox!
   useEffect(() => {
@@ -473,29 +524,7 @@ export function App() {
             ) : null;
           })()}
 
-          {aimPower !== null && (
-            <div className="glass-strong w-64 max-w-full rounded-2xl px-3.5 py-2.5 shadow-xl">
-              <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider">
-                <span>{t.pull}</span>
-                <span className="font-mono text-accent-primary">
-                  {Math.round(aimPower * 100)}%
-                </span>
-              </div>
-              <div
-                className="h-3 overflow-hidden rounded-full bg-white/15"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(aimPower * 100)}
-                aria-label={t.pull}
-              >
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500 transition-[width] duration-75"
-                  style={{ width: `${Math.round(aimPower * 100)}%` }}
-                />
-              </div>
-            </div>
-          )}
+          <PowerMeter label={t.pull} />
 
           <div
             className={`rounded-full px-5 py-2 text-center text-xs font-bold shadow-xl backdrop-blur-md sm:text-sm ${
@@ -516,23 +545,13 @@ export function App() {
             ) : (
               `${t.waitTurn} ${currentPlayerName}…`
             )}
-            {!animatingShot && snapshot.turnDeadlineAt && (() => {
-              const remainingMs = Math.max(0, snapshot.turnDeadlineAt - (nowMs + clockOffsetMs));
-              return (
-                <span
-                  className={`ml-2 font-mono ${
-                    remainingMs < 10_000
-                      ? myTurn
-                        ? 'text-red-900'
-                        : 'text-rose-400'
-                      : 'opacity-80'
-                  }`}
-                >
-                  {Math.floor(remainingMs / 1000 / 60)}:
-                  {String(Math.floor((remainingMs / 1000) % 60)).padStart(2, '0')}
-                </span>
-              );
-            })()}
+            {!animatingShot && snapshot.turnDeadlineAt && (
+              <TurnTimer
+                deadlineAt={snapshot.turnDeadlineAt}
+                clockOffsetMs={clockOffsetMs}
+                myTurn={myTurn}
+              />
+            )}
           </div>
 
           <div className="glass hidden rounded-full px-3.5 py-1 text-[11px] text-white/75 sm:block">

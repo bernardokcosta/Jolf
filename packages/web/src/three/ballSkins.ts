@@ -300,6 +300,8 @@ export function resolveAccentHex(colorId: string, seatColor: number): number {
   return meta && meta.hex !== null ? meta.hex : seatColor;
 }
 
+const _trailLerpTmp = new THREE.Color();
+
 /** Calcula a cor RGB de um ponto do rastro (`u` de 0=cauda a 1=bola). */
 export function sampleTrailColor(trailId: string, u: number, elapsed: number, out: THREE.Color): THREE.Color {
   const meta = TRAIL_MAP.get(trailId) ?? BALL_TRAILS[0]!;
@@ -313,7 +315,8 @@ export function sampleTrailColor(trailId: string, u: number, elapsed: number, ou
   const i1 = Math.min(palette.length - 1, i0 + 1);
   const frac = pos - i0;
   out.setHex(palette[i0]!);
-  return out.lerp(new THREE.Color(palette[i1]!), frac);
+  _trailLerpTmp.setHex(palette[i1]!);
+  return out.lerp(_trailLerpTmp, frac);
 }
 
 export { buildBallHat } from './ballHats';

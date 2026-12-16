@@ -106,7 +106,7 @@ export function BallPreview3D({ rawSkin, seatColor = 0xffffff, className = '' }:
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -271,13 +271,20 @@ export function BallPreview3D({ rawSkin, seatColor = 0xffffff, className = '' }:
 
     const clock = new THREE.Clock();
     const tmpColor = new THREE.Color();
+    const trailFade = new Float32Array(TRAIL_POINTS);
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      trailFade[i] = Math.pow(i / (TRAIL_POINTS - 1), 0.85);
+    }
+    let prevElapsed = 0;
     let disposed = false;
 
     renderer.setAnimationLoop(() => {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       const t = clock.getElapsedTime();
+      const dt = Math.min(0.05, Math.max(0.001, t - prevElapsed));
+      prevElapsed = t;
       if (!st.dragging) {
-        st.yaw += 0.011;
+        st.yaw += dt * 0.68;
       }
       pivot.rotation.y = st.yaw;
       pivot.rotation.x = st.pitch * 0.35;
@@ -295,26 +302,28 @@ export function BallPreview3D({ rawSkin, seatColor = 0xffffff, className = '' }:
         if (haloSparkles) haloSparkles.rotation.y = t * 2.4;
         const flames = st.currentHat.userData.flames as THREE.Object3D[] | undefined;
         if (flames) {
-          flames.forEach((f, idx) => {
-            f.scale.y = 0.86 + Math.sin(t * 11 + idx * 1.9) * 0.22;
-          });
+          for (let idx = 0; idx < flames.length; idx++) {
+            flames[idx]!.scale.y = 0.86 + Math.sin(t * 11 + idx * 1.9) * 0.22;
+          }
         }
       }
 
       // Atualiza arco de partículas do rastro 3D atrás da bolinha
       const posAttr = trailGeo.attributes.position as THREE.BufferAttribute;
       const colAttr = trailGeo.attributes.color as THREE.BufferAttribute;
+      const wobble = Math.sin(t * 1.4) * 0.1;
       for (let i = 0; i < TRAIL_POINTS; i++) {
         const u = i / (TRAIL_POINTS - 1);
-        const angle = -Math.PI * 0.15 - (1 - u) * 2.35 + Math.sin(t * 1.4) * 0.1;
-        const radius = 0.38 + (1 - u) * 0.18;
-        const tx = Math.cos(angle) * radius - 0.18 * (1 - u);
-        const ty = -0.08 + Math.sin((1 - u) * Math.PI * 1.5 + t * 3.2) * 0.045;
+        const invU = 1 - u;
+        const angle = -Math.PI * 0.15 - invU * 2.35 + wobble;
+        const radius = 0.38 + invU * 0.18;
+        const tx = Math.cos(angle) * radius - 0.18 * invU;
+        const ty = -0.08 + Math.sin(invU * Math.PI * 1.5 + t * 3.2) * 0.045;
         const tz = Math.sin(angle) * radius - 0.14;
         posAttr.setXYZ(i, tx, ty, tz);
 
         sampleTrailColor(st.trailId, u, t, tmpColor);
-        const fade = Math.pow(u, 0.85);
+        const fade = trailFade[i]!;
         colAttr.setXYZ(i, tmpColor.r * fade, tmpColor.g * fade, tmpColor.b * fade);
       }
       posAttr.needsUpdate = true;

@@ -308,6 +308,8 @@ export interface CourseScene {
   waterTextures: THREE.Texture[];
   /** Normal maps de água (animar em contra-fluxo para ondulação realista). */
   waterNormalTextures: THREE.Texture[];
+  /** Uniforme de tempo compartilhado pelos shaders de água animada (custo O(1) na CPU). */
+  waterTimeUniform: { value: number };
   /** Faixas de vento decorativas por zona de ventilador. */
   windStreaks: { mesh: THREE.Mesh; rect: Rect; dir: { x: number; z: number }; offset: number }[];
   /** Grupo da bandeira pivoteado no mastro (posição fixa na borda do cup). */
@@ -567,27 +569,138 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   return group;
 }
 
-/** Árvore pinheiro 3D low-poly estilizada com casca e folhagem PBR. */
-function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
+/**
+ * Cria um MeshPhysicalMaterial de água com shader animado na GPU:
+ * - Ondulação 3D suave nos vértices (com fade nas bordas para nunca cortar o piso);
+ * - Cáusticas luminosas e reflexos cintilantes fluindo continuamente;
+ * - Espuma suave e animada nas margens das poças (`edgeFoam = true`).
+ */
+function createAnimatedWaterMaterial(opts: {
+  pbr: ReturnType<typeof getPbrTextureSet>;
+  waterTint: number;
+  timeUniform: { value: number };
+  edgeFoam: boolean;
+  transparent?: boolean;
+  opacity?: number;
+}): THREE.MeshPhysicalMaterial {
+  const { pbr, waterTint, timeUniform, edgeFoam, transparent = false, opacity = 1 } = opts;
+  const mat = new THREE.MeshPhysicalMaterial({
+    ...(pbr
+      ? {
+          map: pbr.map,
+          normalMap: pbr.normalMap,
+          normalScale: new THREE.Vector2(0.95, 0.95),
+          roughnessMap: pbr.roughnessMap,
+        }
+      : {}),
+    color: waterTint,
+    roughness: 0.12,
+    metalness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.4,
+    transparent,
+    opacity,
+  });
+
+  mat.customProgramCacheKey = () => (edgeFoam ? 'jolf-water-puddle-v1' : 'jolf-water-basin-v1');
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = timeUniform;
+    shader.uniforms.uEdgeFoam = { value: edgeFoam ? 1.0 : 0.0 };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWaterTime;
+        uniform float uEdgeFoam;
+        varying vec3 vWaterWorldPos;
+        varying vec2 vWaterUv;
+        varying float vWaveHeight;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vWaterUv = uv;
+        vec4 wPos4 = modelMatrix * vec4(transformed, 1.0);
+        float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        float edgeMask = mix(1.0, smoothstep(0.0, 0.14, edgeDist), uEdgeFoam);
+        float w1 = sin(wPos4.x * 2.1 + uWaterTime * 2.4) * 0.5;
+        float w2 = cos(wPos4.z * 2.5 - uWaterTime * 2.0) * 0.5;
+        float w3 = sin((wPos4.x + wPos4.z) * 3.2 + uWaterTime * 3.1) * 0.35;
+        float waveH = (w1 + w2 + w3) * 0.022 * edgeMask;
+        transformed.z += waveH;
+        vWaveHeight = waveH;
+        vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWaterTime;
+        uniform float uEdgeFoam;
+        varying vec3 vWaterWorldPos;
+        varying vec2 vWaterUv;
+        varying float vWaveHeight;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec2 wp = vWaterWorldPos.xz;
+        float t = uWaterTime;
+        // Camadas duplas de cáusticas/ondulações em contra-fluxo
+        float r1 = sin(wp.x * 3.6 + t * 2.1 + cos(wp.y * 2.9 - t * 1.6) * 0.85);
+        float r2 = cos(wp.y * 4.1 - t * 1.85 + sin(wp.x * 3.2 + t * 2.3) * 0.85);
+        float caustic = pow(clamp((r1 * r2) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+        float glint = pow(clamp(sin((wp.x - wp.y) * 5.2 + t * 3.4) * 0.5 + 0.5, 0.0, 1.0), 6.0) * 0.32;
+        float crest = smoothstep(0.006, 0.024, vWaveHeight) * 0.24;
+
+        // Gradiente sutil de profundidade + espuma viva nas margens da poça
+        float edgeD = min(min(vWaterUv.x, 1.0 - vWaterUv.x), min(vWaterUv.y, 1.0 - vWaterUv.y));
+        float waveEdge = edgeD + sin(wp.x * 5.0 + wp.y * 5.0 + t * 2.8) * 0.018;
+        float shoreFoam = uEdgeFoam * (1.0 - smoothstep(0.01, 0.09, waveEdge));
+        float innerDepth = mix(1.0, 0.86 + 0.14 * (1.0 - smoothstep(0.0, 0.38, edgeD)), uEdgeFoam);
+
+        diffuseColor.rgb *= innerDepth;
+        diffuseColor.rgb += vec3(0.45, 0.78, 0.92) * (caustic * 0.28 + crest);
+        diffuseColor.rgb += vec3(0.88, 0.97, 1.0) * glint;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.98, 1.0), clamp(shoreFoam * 0.58, 0.0, 0.65));`,
+      );
+  };
+
+  return mat;
+}
+
+interface DecoSharedResources {
+  barkMat: THREE.MeshStandardMaterial;
+  foliagePrimaryMat: THREE.MeshStandardMaterial;
+  foliageSecondaryMat: THREE.MeshStandardMaterial;
+  rockMat: THREE.MeshStandardMaterial;
+  cloudMat: THREE.MeshStandardMaterial;
+  unitCyl: THREE.CylinderGeometry;
+  unitCone: THREE.ConeGeometry;
+  unitDodeca: THREE.DodecahedronGeometry;
+  unitSphere: THREE.SphereGeometry;
+}
+
+/** Árvore pinheiro 3D low-poly estilizada com casca e folhagem PBR (geometrias e materiais compartilhados). */
+function buildPineTree(shared: DecoSharedResources, scale: number): THREE.Group {
   const g = new THREE.Group();
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14 * scale, 0.2 * scale, 0.9 * scale, 8),
-    pbrStdMat('bark', 1, 1, 0.9, { color: palette.trunkColor }),
-  );
+  const trunk = new THREE.Mesh(shared.unitCyl, shared.barkMat);
+  trunk.scale.set(0.17 * scale, 0.9 * scale, 0.17 * scale);
   trunk.position.y = 0.45 * scale;
   trunk.castShadow = true;
   g.add(trunk);
 
   const layers = [
-    { r: 0.95, h: 1.3, y: 1.3, color: palette.treePrimary },
-    { r: 0.72, h: 1.15, y: 2.0, color: palette.treeSecondary },
-    { r: 0.46, h: 0.95, y: 2.6, color: palette.treePrimary },
+    { r: 0.95, h: 1.3, y: 1.3, mat: shared.foliagePrimaryMat },
+    { r: 0.72, h: 1.15, y: 2.0, mat: shared.foliageSecondaryMat },
+    { r: 0.46, h: 0.95, y: 2.6, mat: shared.foliagePrimaryMat },
   ];
   for (const l of layers) {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(l.r * scale, l.h * scale, 8),
-      pbrStdMat('foliage', 2, 2, 0.55, { color: l.color }),
-    );
+    const cone = new THREE.Mesh(shared.unitCone, l.mat);
+    cone.scale.set(l.r * scale, l.h * scale, l.r * scale);
     cone.position.y = l.y * scale;
     cone.castShadow = true;
     cone.receiveShadow = true;
@@ -597,29 +710,23 @@ function buildPineTree(palette: ThemePalette, scale: number): THREE.Group {
 }
 
 /** Árvore de copa redonda 3D estilizada com casca e folhagem PBR. */
-function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
+function buildRoundTree(shared: DecoSharedResources, scale: number): THREE.Group {
   const g = new THREE.Group();
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14 * scale, 0.22 * scale, 1.1 * scale, 8),
-    pbrStdMat('bark', 1, 1, 0.9, { color: palette.trunkColor }),
-  );
+  const trunk = new THREE.Mesh(shared.unitCyl, shared.barkMat);
+  trunk.scale.set(0.18 * scale, 1.1 * scale, 0.18 * scale);
   trunk.position.y = 0.55 * scale;
   trunk.castShadow = true;
   g.add(trunk);
 
-  const crown = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.95 * scale, 1),
-    pbrStdMat('foliage', 2, 2, 0.6, { color: palette.treeSecondary }),
-  );
+  const crown = new THREE.Mesh(shared.unitDodeca, shared.foliageSecondaryMat);
+  crown.scale.setScalar(0.95 * scale);
   crown.position.y = 1.65 * scale;
   crown.castShadow = true;
   crown.receiveShadow = true;
   g.add(crown);
 
-  const puff = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.62 * scale, 1),
-    pbrStdMat('foliage', 1.5, 1.5, 0.6, { color: palette.treePrimary }),
-  );
+  const puff = new THREE.Mesh(shared.unitDodeca, shared.foliagePrimaryMat);
+  puff.scale.setScalar(0.62 * scale);
   puff.position.set(0.45 * scale, 1.35 * scale, 0.3 * scale);
   puff.castShadow = true;
   g.add(puff);
@@ -627,28 +734,18 @@ function buildRoundTree(palette: ThemePalette, scale: number): THREE.Group {
 }
 
 /** Pedra estilizada 3D com relevo mineral PBR. */
-function buildRock(palette: ThemePalette, scale: number): THREE.Mesh {
-  const rock = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.55 * scale, 1),
-    pbrStdMat('rock', 1.5, 1.5, 1.0, { color: palette.rockColor }),
-  );
-  rock.scale.set(1.2, 0.72, 0.95);
+function buildRock(shared: DecoSharedResources, scale: number): THREE.Mesh {
+  const rock = new THREE.Mesh(shared.unitDodeca, shared.rockMat);
+  rock.scale.set(0.55 * 1.2 * scale, 0.55 * 0.72 * scale, 0.55 * 0.95 * scale);
   rock.position.y = 0.3 * scale;
   rock.castShadow = true;
   rock.receiveShadow = true;
   return rock;
 }
 
-/** Nuvem 3D fofinha (aglomerado de esferas suaves). */
-function buildCloud(palette: ThemePalette, scale: number): THREE.Group {
+/** Nuvem 3D fofinha (aglomerado de esferas suaves com geometria/material compartilhados). */
+function buildCloud(shared: DecoSharedResources, scale: number): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
-    color: palette.cloudColor,
-    roughness: 1,
-    metalness: 0,
-    transparent: true,
-    opacity: palette.isNight ? 0.45 : 0.88,
-  });
   const puffs: [number, number, number, number][] = [
     [0, 0, 0, 1.15],
     [-1.0, -0.15, 0.1, 0.85],
@@ -656,7 +753,8 @@ function buildCloud(palette: ThemePalette, scale: number): THREE.Group {
     [0.35, 0.4, 0.25, 0.78],
   ];
   for (const [x, y, z, r] of puffs) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r * scale, 12, 10), mat);
+    const m = new THREE.Mesh(shared.unitSphere, shared.cloudMat);
+    m.scale.setScalar(r * scale);
     m.position.set(x * scale, y * scale, z * scale);
     g.add(m);
   }
@@ -748,6 +846,7 @@ export function buildCourse(hole: Hole): CourseScene {
   const boostTextures: THREE.Texture[] = [];
   const waterTextures: THREE.Texture[] = [];
   const waterNormalTextures: THREE.Texture[] = [];
+  const waterTimeUniform = { value: 0 };
   const windStreaks: CourseScene['windStreaks'] = [];
   const windmillSails: THREE.Group[] = [];
   const floatingPylons: THREE.Object3D[] = [];
@@ -789,17 +888,21 @@ export function buildCourse(hole: Hole): CourseScene {
   });
 
   const SLAB_H = 1.6;
+  const stdSlabGeo = new THREE.BoxGeometry(CELL, SLAB_H, CELL);
+  const stdUnderGeo = new THREE.BoxGeometry(CELL * 0.84, 0.85, CELL * 0.84);
+  const slabMatsA = [matSkirt, matSkirt, matGrassA, matBottom, matSkirt, matSkirt];
+  const slabMatsB = [matSkirt, matSkirt, matGrassB, matBottom, matSkirt, matSkirt];
   for (const r of floorRects) {
     const rw = r.maxX - r.minX;
     const rd = r.maxZ - r.minZ;
     const rcx = (r.minX + r.maxX) / 2;
     const rcz = (r.minZ + r.maxZ) / 2;
     const checker = (Math.round(r.minX / CELL) + Math.round(r.minZ / CELL)) % 2 === 0;
-    const topMat = checker ? matGrassA : matGrassB;
+    const isStdCell = Math.abs(rw - CELL) < 1e-4 && Math.abs(rd - CELL) < 1e-4;
     // Dimensões exatas (sem +0.02) eliminam Z-fighting nas costuras entre células!
     const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(rw, SLAB_H, rd),
-      [matSkirt, matSkirt, topMat, matBottom, matSkirt, matSkirt],
+      isStdCell ? stdSlabGeo : new THREE.BoxGeometry(rw, SLAB_H, rd),
+      checker ? slabMatsA : slabMatsB,
     );
     slab.position.set(rcx, -SLAB_H / 2, rcz);
     slab.receiveShadow = true;
@@ -808,7 +911,7 @@ export function buildCourse(hole: Hole): CourseScene {
 
     // Base rochosa embaixo da ilha para dar visual flutuante limpo.
     const under = new THREE.Mesh(
-      new THREE.BoxGeometry(rw * 0.84, 0.85, rd * 0.84),
+      isStdCell ? stdUnderGeo : new THREE.BoxGeometry(rw * 0.84, 0.85, rd * 0.84),
       matUnder,
     );
     under.position.set(rcx, -SLAB_H - 0.425, rcz);
@@ -854,40 +957,30 @@ export function buildCourse(hole: Hole): CourseScene {
         waterTextures.push(lakePbr.map);
         waterNormalTextures.push(lakePbr.normalMap);
       }
-      const waterMat = new THREE.MeshPhysicalMaterial({
-        ...(lakePbr
-          ? {
-              map: lakePbr.map,
-              normalMap: lakePbr.normalMap,
-              normalScale: new THREE.Vector2(0.85, 0.85),
-              roughnessMap: lakePbr.roughnessMap,
-            }
-          : {}),
-        color: palette.waterTint,
-        roughness: 0.12,
-        metalness: 0.14,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 1.35,
+      const waterMat = createAnimatedWaterMaterial({
+        pbr: lakePbr,
+        waterTint: palette.waterTint,
+        timeUniform: waterTimeUniform,
+        edgeFoam: false,
         transparent: true,
         opacity: 0.9,
       });
       const basinBedMat = stdMat({ color: palette.skirtColor, roughness: 0.96 });
       const basinInnerMat = stdMat({ color: 0x1b3c4b, roughness: 0.9 });
+      const basinBedMats = [basinBedMat, basinBedMat, basinInnerMat, matBottom, basinBedMat, basinBedMat];
+      const basinBedGeo = new THREE.BoxGeometry(CELL, SLAB_H - 0.52, CELL);
+      const basinWaterGeo = new THREE.PlaneGeometry(CELL, CELL, 10, 10);
 
       for (const { cx, cz } of basinCells) {
         const wx = (cx + 0.5) * CELL;
         const wz = (cz + 0.5) * CELL;
         // Base sólida da bacia (mesma profundidade da ilha, zero água flutuando!).
-        const bed = new THREE.Mesh(
-          new THREE.BoxGeometry(CELL, SLAB_H - 0.52, CELL),
-          [basinBedMat, basinBedMat, basinInnerMat, matBottom, basinBedMat, basinBedMat],
-        );
+        const bed = new THREE.Mesh(basinBedGeo, basinBedMats);
         bed.position.set(wx, -0.52 - (SLAB_H - 0.52) / 2, wz);
         bed.receiveShadow = true;
         group.add(bed);
 
-        const waterTop = new THREE.Mesh(new THREE.PlaneGeometry(CELL, CELL), waterMat);
+        const waterTop = new THREE.Mesh(basinWaterGeo, waterMat);
         waterTop.rotation.x = -Math.PI / 2;
         waterTop.position.set(wx, -0.42, wz);
         waterTop.receiveShadow = true;
@@ -911,35 +1004,43 @@ export function buildCourse(hole: Hole): CourseScene {
       waterTextures.push(pbr.map);
       waterNormalTextures.push(pbr.normalMap);
     }
-    const isGlossySurface = zone.surface === 'ice' || zone.surface === 'water';
-    const normalStr = zone.surface === 'sand' ? 1.15 : zone.surface === 'water' ? 0.85 : 0.8;
+    const isWater = zone.surface === 'water';
+    const segX = isWater ? Math.max(6, Math.min(24, Math.round(zw * 2.5))) : 1;
+    const segZ = isWater ? Math.max(6, Math.min(24, Math.round(zd * 2.5))) : 1;
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(zw, zd),
-      isGlossySurface
-        ? new THREE.MeshPhysicalMaterial({
-            ...(pbr
-              ? {
-                  map: pbr.map,
-                  normalMap: pbr.normalMap,
-                  normalScale: new THREE.Vector2(normalStr, normalStr),
-                  roughnessMap: pbr.roughnessMap,
-                }
-              : {}),
-            color: zone.surface === 'water' ? palette.waterTint : 0xffffff,
-            roughness: zone.surface === 'ice' ? 0.55 : 0.14,
-            metalness: zone.surface === 'water' ? 0.15 : 0.08,
-            clearcoat: zone.surface === 'water' ? 1.0 : 0.92,
-            clearcoatRoughness: zone.surface === 'ice' ? 0.08 : 0.05,
-            envMapIntensity: zone.surface === 'water' ? 1.35 : 1.2,
+      new THREE.PlaneGeometry(zw, zd, segX, segZ),
+      isWater
+        ? createAnimatedWaterMaterial({
+            pbr,
+            waterTint: palette.waterTint,
+            timeUniform: waterTimeUniform,
+            edgeFoam: true,
           })
-        : pbrStdMat(pbrId, repX, repY, zone.surface === 'sand' ? 0.65 : 0.28, {
-            color: 0xffffff,
-            metalness: 0,
-            envMapIntensity: 0.25,
-          }),
+        : zone.surface === 'ice'
+          ? new THREE.MeshPhysicalMaterial({
+              ...(pbr
+                ? {
+                    map: pbr.map,
+                    normalMap: pbr.normalMap,
+                    normalScale: new THREE.Vector2(0.8, 0.8),
+                    roughnessMap: pbr.roughnessMap,
+                  }
+                : {}),
+              color: 0xffffff,
+              roughness: 0.55,
+              metalness: 0.08,
+              clearcoat: 0.92,
+              clearcoatRoughness: 0.08,
+              envMapIntensity: 1.2,
+            })
+          : pbrStdMat(pbrId, repX, repY, zone.surface === 'sand' ? 0.65 : 0.28, {
+              color: 0xffffff,
+              metalness: 0,
+              envMapIntensity: 0.25,
+            }),
     );
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(zcx, zy + (zone.surface === 'water' ? 0.028 : 0.022), zcz);
+    mesh.position.set(zcx, zy + (isWater ? 0.032 : 0.022), zcz);
     mesh.receiveShadow = true;
     group.add(mesh);
   }
@@ -1071,182 +1172,183 @@ export function buildCourse(hole: Hole): CourseScene {
     }
   }
 
-  for (const postInfo of postHeights.values()) {
-    // Postes 0.04u mais altos que a tampa evitam qualquer Z-fighting nas quinas.
-    const postH = postInfo.maxY - postInfo.minY + 0.14;
-    const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, postH, 14),
-      capMat,
-    );
-    post.position.set(postInfo.x, postInfo.minY + postH / 2, postInfo.z);
-    post.castShadow = true;
-    post.receiveShadow = true;
-    group.add(post);
+  if (postHeights.size > 0) {
+    const unitPostGeo = new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, 1, 14);
+    const finialGeo = new THREE.SphereGeometry(WALL_T * 0.63, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    for (const postInfo of postHeights.values()) {
+      // Postes 0.04u mais altos que a tampa evitam qualquer Z-fighting nas quinas.
+      const postH = postInfo.maxY - postInfo.minY + 0.14;
+      const post = new THREE.Mesh(unitPostGeo, capMat);
+      post.scale.y = postH;
+      post.position.set(postInfo.x, postInfo.minY + postH / 2, postInfo.z);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      group.add(post);
 
-    // Tampa arredondada suave no topo de cada poste de quina
-    const finialCap = new THREE.Mesh(
-      new THREE.SphereGeometry(WALL_T * 0.63, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      capMat,
-    );
-    finialCap.scale.y = 0.55;
-    finialCap.position.set(postInfo.x, postInfo.minY + postH, postInfo.z);
-    group.add(finialCap);
+      // Tampa arredondada suave no topo de cada poste de quina
+      const finialCap = new THREE.Mesh(finialGeo, capMat);
+      finialCap.scale.y = 0.55;
+      finialCap.position.set(postInfo.x, postInfo.minY + postH, postInfo.z);
+      group.add(finialCap);
+    }
   }
 
   // Bumpers estilizados com anel metálico, colar luminoso e cúpula brilhante.
-  const bumperChromeMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f0,
-    metalness: 0.88,
-    roughness: 0.18,
-    clearcoat: 0.5,
-  });
-  const bumperRingMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfef08a,
-    emissive: 0xfacc15,
-    emissiveIntensity: palette.isNight ? 0.9 : 0.35,
-    roughness: 0.2,
-    metalness: 0.3,
-  });
-  for (const bumper of hole.bumpers) {
-    const y = heightAt(hole, bumper.pos.x, bumper.pos.z);
-    // Anel cromado na base
-    const baseRing = new THREE.Mesh(
-      new THREE.TorusGeometry(bumper.radius * 1.05, 0.055, 10, 28),
-      bumperChromeMat,
-    );
-    baseRing.rotation.x = Math.PI / 2;
-    baseRing.position.set(bumper.pos.x, y + 0.055, bumper.pos.z);
-    group.add(baseRing);
-
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
-      [
-        pbrPhysMat('bumper', 2, 1, 0.8, {
-          roughness: 0.6,
-          metalness: 0.12,
-          clearcoat: 0.85,
-          clearcoatRoughness: 0.1,
-        }),
-        new THREE.MeshPhysicalMaterial({
-          color: 0xff4757,
-          roughness: 0.2,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.08,
-          emissive: palette.isNight ? 0x550814 : 0x000000,
-        }),
-        stdMat({ color: 0xff4757, roughness: 0.4 }),
-      ],
-    );
-    body.position.set(bumper.pos.x, y + 0.375, bumper.pos.z);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    group.add(body);
-
-    const topCollar = new THREE.Mesh(
-      new THREE.TorusGeometry(bumper.radius * 0.96, 0.045, 10, 28),
-      bumperRingMat,
-    );
-    topCollar.rotation.x = Math.PI / 2;
-    topCollar.position.set(bumper.pos.x, y + 0.75, bumper.pos.z);
-    group.add(topCollar);
-
-    const knob = new THREE.Mesh(
-      new THREE.SphereGeometry(bumper.radius * 0.54, 22, 14),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xffffff,
-        roughness: 0.14,
-        metalness: 0.08,
-        clearcoat: 1.0,
+  if (hole.bumpers.length > 0) {
+    const bumperChromeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.88,
+      roughness: 0.18,
+      clearcoat: 0.5,
+    });
+    const bumperRingMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: palette.isNight ? 0.9 : 0.35,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
+    const bumperBodyMats = [
+      pbrPhysMat('bumper', 2, 1, 0.8, {
+        roughness: 0.6,
+        metalness: 0.12,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.1,
       }),
-    );
-    knob.scale.y = 0.52;
-    knob.position.set(bumper.pos.x, y + 0.77, bumper.pos.z);
-    knob.castShadow = true;
-    group.add(knob);
+      new THREE.MeshPhysicalMaterial({
+        color: 0xff4757,
+        roughness: 0.2,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.08,
+        emissive: palette.isNight ? 0x550814 : 0x000000,
+      }),
+      stdMat({ color: 0xff4757, roughness: 0.4 }),
+    ];
+    const bumperKnobMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.14,
+      metalness: 0.08,
+      clearcoat: 1.0,
+    });
+    for (const bumper of hole.bumpers) {
+      const y = heightAt(hole, bumper.pos.x, bumper.pos.z);
+      // Anel cromado na base
+      const baseRing = new THREE.Mesh(
+        new THREE.TorusGeometry(bumper.radius * 1.05, 0.055, 10, 28),
+        bumperChromeMat,
+      );
+      baseRing.rotation.x = Math.PI / 2;
+      baseRing.position.set(bumper.pos.x, y + 0.055, bumper.pos.z);
+      group.add(baseRing);
+
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(bumper.radius, bumper.radius * 1.06, 0.75, 28),
+        bumperBodyMats,
+      );
+      body.position.set(bumper.pos.x, y + 0.375, bumper.pos.z);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const topCollar = new THREE.Mesh(
+        new THREE.TorusGeometry(bumper.radius * 0.96, 0.045, 10, 28),
+        bumperRingMat,
+      );
+      topCollar.rotation.x = Math.PI / 2;
+      topCollar.position.set(bumper.pos.x, y + 0.75, bumper.pos.z);
+      group.add(topCollar);
+
+      const knob = new THREE.Mesh(
+        new THREE.SphereGeometry(bumper.radius * 0.54, 22, 14),
+        bumperKnobMat,
+      );
+      knob.scale.y = 0.52;
+      knob.position.set(bumper.pos.x, y + 0.77, bumper.pos.z);
+      knob.castShadow = true;
+      group.add(knob);
+    }
   }
 
   // Ventiladores: grade de vento embutida no piso (NUNCA atravessa paredes nem
   // atrapalha células vizinhas) + setas/faixas de vento animadas na direção do sopro.
-  for (const fan of hole.fans) {
-    const cx = (fan.rect.minX + fan.rect.maxX) / 2;
-    const cz = (fan.rect.minZ + fan.rect.maxZ) / 2;
-    const cy = heightAt(hole, cx, cz);
+  if (hole.fans.length > 0) {
+    const fanRingGeo = new THREE.RingGeometry(0.68, 0.92, 28);
+    const fanRingMat = stdMat({ color: 0x4a607a, roughness: 0.4, metalness: 0.45, side: THREE.DoubleSide });
+    const fanPitGeo = new THREE.CircleGeometry(0.68, 28);
+    const fanPitMat = stdMat({ color: 0x162230, roughness: 0.9 });
+    const fanBladeGeo = new THREE.PlaneGeometry(1.25, 1.25);
+    const fanBladeMat = stdMat({
+      map: loadTex('sprites/fan_blades.webp'),
+      transparent: true,
+      alphaTest: 0.3,
+      side: THREE.DoubleSide,
+    });
+    const fanArrowGeo = new THREE.PlaneGeometry(1.05, 1.05);
+    const fanArrowMat = new THREE.MeshBasicMaterial({
+      map: loadTex('sprites/arrow_chevron.webp'),
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const windStreakGeo = new THREE.PlaneGeometry(1.9, 0.42);
+    const windStreakMat = new THREE.MeshBasicMaterial({
+      map: loadTex('sprites/wind_streak.webp'),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
 
-    const fanGroup = new THREE.Group();
-    fanGroup.position.set(cx, cy + 0.025, cz);
+    for (const fan of hole.fans) {
+      const cx = (fan.rect.minX + fan.rect.maxX) / 2;
+      const cz = (fan.rect.minZ + fan.rect.maxZ) / 2;
+      const cy = heightAt(hole, cx, cz);
 
-    // Anel metálico rente ao piso
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.68, 0.92, 28),
-      stdMat({ color: 0x4a607a, roughness: 0.4, metalness: 0.45, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.012;
-    fanGroup.add(ring);
+      const fanGroup = new THREE.Group();
+      fanGroup.position.set(cx, cy + 0.025, cz);
 
-    // Fundo escuro da turbina
-    const pit = new THREE.Mesh(
-      new THREE.CircleGeometry(0.68, 28),
-      stdMat({ color: 0x162230, roughness: 0.9 }),
-    );
-    pit.rotation.x = -Math.PI / 2;
-    pit.position.y = 0.004;
-    fanGroup.add(pit);
+      // Anel metálico rente ao piso
+      const ring = new THREE.Mesh(fanRingGeo, fanRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.012;
+      fanGroup.add(ring);
 
-    // Hélice girando limpa dentro da grade
-    const blades = new THREE.Group();
-    const bladeMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.25, 1.25),
-      stdMat({
-        map: loadTex('sprites/fan_blades.webp'),
-        transparent: true,
-        alphaTest: 0.3,
-        side: THREE.DoubleSide,
-      }),
-    );
-    bladeMesh.rotation.x = -Math.PI / 2;
-    blades.add(bladeMesh);
-    blades.position.y = 0.02;
-    fanGroup.add(blades);
-    bladeGroups.push(blades);
+      // Fundo escuro da turbina
+      const pit = new THREE.Mesh(fanPitGeo, fanPitMat);
+      pit.rotation.x = -Math.PI / 2;
+      pit.position.y = 0.004;
+      fanGroup.add(pit);
 
-    // Seta indicadora de direção do vento pintada no piso
-    const arrow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.05, 1.05),
-      new THREE.MeshBasicMaterial({
-        map: loadTex('sprites/arrow_chevron.webp'),
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      }),
-    );
-    arrow.rotation.x = -Math.PI / 2;
-    arrow.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
-    arrow.position.set(fan.dir.x * 1.15, 0.03, fan.dir.z * 1.15);
-    fanGroup.add(arrow);
+      // Hélice girando limpa dentro da grade
+      const blades = new THREE.Group();
+      const bladeMesh = new THREE.Mesh(fanBladeGeo, fanBladeMat);
+      bladeMesh.rotation.x = -Math.PI / 2;
+      blades.add(bladeMesh);
+      blades.position.y = 0.02;
+      fanGroup.add(blades);
+      bladeGroups.push(blades);
 
-    group.add(fanGroup);
+      // Seta indicadora de direção do vento pintada no piso
+      const arrow = new THREE.Mesh(fanArrowGeo, fanArrowMat);
+      arrow.rotation.x = -Math.PI / 2;
+      arrow.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
+      arrow.position.set(fan.dir.x * 1.15, 0.03, fan.dir.z * 1.15);
+      fanGroup.add(arrow);
 
-    for (let i = 0; i < 4; i++) {
-      const streak = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.9, 0.42),
-        new THREE.MeshBasicMaterial({
-          map: loadTex('sprites/wind_streak.webp'),
-          transparent: true,
-          opacity: 0.72,
-          depthWrite: false,
-        }),
-      );
-      streak.rotation.x = -Math.PI / 2;
-      streak.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
-      streak.position.set(cx, cy + 0.34, cz);
-      group.add(streak);
-      windStreaks.push({
-        mesh: streak,
-        rect: fan.rect,
-        dir: fan.dir,
-        offset: i * 0.25,
-      });
+      group.add(fanGroup);
+
+      for (let i = 0; i < 4; i++) {
+        const streak = new THREE.Mesh(windStreakGeo, windStreakMat);
+        streak.rotation.x = -Math.PI / 2;
+        streak.rotation.z = -Math.atan2(fan.dir.z, fan.dir.x);
+        streak.position.set(cx, cy + 0.34, cz);
+        group.add(streak);
+        windStreaks.push({
+          mesh: streak,
+          rect: fan.rect,
+          dir: fan.dir,
+          offset: i * 0.25,
+        });
+      }
     }
   }
 
@@ -1768,6 +1870,28 @@ export function buildCourse(hole: Hole): CourseScene {
     z >= hole.bounds.minZ - pad &&
     z <= hole.bounds.maxZ + pad;
 
+  // Recursos compartilhados para decorações 3D (reduz drasticamente draw-state switches e memória!)
+  const decoShared: DecoSharedResources = {
+    barkMat: pbrStdMat('bark', 1, 1, 0.9, { color: palette.trunkColor }),
+    foliagePrimaryMat: pbrStdMat('foliage', 2, 2, 0.55, { color: palette.treePrimary }),
+    foliageSecondaryMat: pbrStdMat('foliage', 2, 2, 0.55, { color: palette.treeSecondary }),
+    rockMat: pbrStdMat('rock', 1.5, 1.5, 1.0, { color: palette.rockColor }),
+    cloudMat: new THREE.MeshStandardMaterial({
+      color: palette.cloudColor,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: palette.isNight ? 0.45 : 0.88,
+    }),
+    unitCyl: new THREE.CylinderGeometry(0.82, 1.18, 1, 8),
+    unitCone: new THREE.ConeGeometry(1, 1, 8),
+    unitDodeca: new THREE.DodecahedronGeometry(1, 1),
+    unitSphere: new THREE.SphereGeometry(1, 12, 10),
+  };
+  const isleTopGeo = new THREE.CylinderGeometry(1, 0.75, 0.75, 8);
+  const isleBaseGeo = new THREE.ConeGeometry(0.72, 1.35, 8);
+  const isleBaseMat = pbrStdMat('rock', 1.2, 1.2, 0.55, { color: palette.skirtColor, metalness: 0, envMapIntensity: 0.22 });
+
   const placedIsles: { x: number; z: number; r: number }[] = [];
   for (let attempt = 0; attempt < 120 && placedIsles.length < 10; attempt++) {
     const px = decoRng.range(hole.bounds.minX - 9.5, hole.bounds.maxX + 9.5);
@@ -1782,18 +1906,14 @@ export function buildCourse(hole: Hole): CourseScene {
     const isle = new THREE.Group();
     isle.position.set(px, decoRng.range(-0.8, 0.1), pz);
 
-    const isleTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(isleR, isleR * 0.75, 0.75, 8),
-      pbrStdMat('grassB', 2, 2, 0.28, { color: palette.grassB, metalness: 0, envMapIntensity: 0.22 }),
-    );
+    const isleTop = new THREE.Mesh(isleTopGeo, matGrassB);
+    isleTop.scale.set(isleR, 1, isleR);
     isleTop.position.y = -0.375;
     isleTop.receiveShadow = true;
     isle.add(isleTop);
 
-    const isleBase = new THREE.Mesh(
-      new THREE.ConeGeometry(isleR * 0.72, 1.35, 8),
-      pbrStdMat('rock', 1.2, 1.2, 0.55, { color: palette.skirtColor, metalness: 0, envMapIntensity: 0.22 }),
-    );
+    const isleBase = new THREE.Mesh(isleBaseGeo, isleBaseMat);
+    isleBase.scale.set(isleR, 1, isleR);
     isleBase.rotation.x = Math.PI;
     isleBase.position.y = -1.42;
     isle.add(isleBase);
@@ -1926,15 +2046,15 @@ export function buildCourse(hole: Hole): CourseScene {
       landmark.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(landmark);
     } else if (kind === 0) {
-      const tree = buildPineTree(palette, s);
+      const tree = buildPineTree(decoShared, s);
       tree.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(tree);
     } else if (kind === 1) {
-      const tree = buildRoundTree(palette, s);
+      const tree = buildRoundTree(decoShared, s);
       tree.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(tree);
     } else {
-      const rock = buildRock(palette, s * 1.15);
+      const rock = buildRock(decoShared, s * 1.15);
       rock.rotation.y = decoRng.range(0, Math.PI * 2);
       isle.add(rock);
     }
@@ -1944,7 +2064,7 @@ export function buildCourse(hole: Hole): CourseScene {
 
   // Nuvens 3D fofinhas no horizonte.
   for (let i = 0; i < 6; i++) {
-    const cloud = buildCloud(palette, decoRng.range(1.3, 2.2));
+    const cloud = buildCloud(decoShared, decoRng.range(1.3, 2.2));
     const angle = (i / 6) * Math.PI * 2 + decoRng.range(-0.3, 0.3);
     const radius = Math.max(bw, bd) * decoRng.range(0.9, 1.35) + 6;
     cloud.position.set(
@@ -1967,6 +2087,7 @@ export function buildCourse(hole: Hole): CourseScene {
     boostTextures,
     waterTextures,
     waterNormalTextures,
+    waterTimeUniform,
     windStreaks,
     flagGroup,
     flagCloth,

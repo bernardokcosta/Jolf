@@ -404,9 +404,17 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
     const clock = new THREE.Clock();
     let prevElapsed = 0;
+    // Objetos reutilizáveis para 0 alocações por frame no loop de render!
+    const tmpTrailCol = new THREE.Color();
+    const tmpRollAxis = new THREE.Vector3();
+    const desiredTarget = new THREE.Vector3();
+    const desiredPos = new THREE.Vector3();
+    const otherAnimPos = new Map<string, Point2>();
+    const queuedUsers = new Set<string>();
+    const activeOtherUsers = new Set<string>();
 
     renderer.setAnimationLoop(() => {
-      if (state.disposed) return;
+      if (state.disposed || document.hidden) return;
       const t = clock.getElapsedTime();
       const dt = Math.min(0.05, Math.max(0.001, t - prevElapsed));
       prevElapsed = t;
@@ -490,11 +498,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
       // 3. Atualiza animações do cenário (água, ventiladores, varredor, bandeira).
       if (course) {
+        course.waterTimeUniform.value = t;
         for (const tex of course.waterTextures) {
-          tex.offset.set((t * 0.02) % 1, (t * 0.014) % 1);
+          tex.offset.set((t * 0.085) % 1, (t * 0.058) % 1);
         }
         for (const ntex of course.waterNormalTextures) {
-          ntex.offset.set((1 - ((t * 0.024) % 1)) % 1, (t * 0.018) % 1);
+          ntex.offset.set((1 - ((t * 0.072) % 1)) % 1, (t * 0.064) % 1);
         }
         for (const blades of course.bladeGroups) {
           blades.rotation.y = t * 9.5;
@@ -592,7 +601,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       if (snap && course) {
         let animPos: Point2 | null = null;
         let animUser: string | null = null;
-        const otherAnimPos = new Map<string, Point2>();
+        otherAnimPos.clear();
         if (state.anim) {
           const traj = state.anim.trajectory;
           const elapsed = Math.max(0, (nowMs - state.anim.startedAt) / 1000);
@@ -684,15 +693,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             const shooterTrail = parseBallCosmetics(shooterSkin).trail;
             const trailAttr = state.trail.geometry.attributes.position as THREE.BufferAttribute;
             const colorAttr = state.trail.geometry.attributes.color as THREE.BufferAttribute;
-            const tmpCol = new THREE.Color();
             const kStart = Math.max(0, i0 - TRAIL_MAX + 1);
             const totalPts = Math.max(1, i0 - kStart);
             let count = 0;
             for (let k = kStart; k <= i0; k++) {
               const tp = traj[k]!;
               const u = count / totalPts;
-              sampleTrailColor(shooterTrail, u, t, tmpCol);
-              colorAttr.setXYZ(count, tmpCol.r, tmpCol.g, tmpCol.b);
+              sampleTrailColor(shooterTrail, u, t, tmpTrailCol);
+              colorAttr.setXYZ(count, tmpTrailCol.r, tmpTrailCol.g, tmpTrailCol.b);
               trailAttr.setXYZ(
                 count++,
                 tp.x,
@@ -710,7 +718,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         }
 
         // Sincroniza cache de repouso só para bolas que NÃO estão animando nem na fila.
-        const queuedUsers = new Set<string>();
+        queuedUsers.clear();
         for (const q of state.animQueue) {
           queuedUsers.add(q.userId);
           if (q.otherBalls) {
@@ -718,7 +726,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           }
         }
         const activeAnimUser = state.anim?.userId ?? animUser;
-        const activeOtherUsers = new Set<string>(otherAnimPos.keys());
+        activeOtherUsers.clear();
+        for (const uid of otherAnimPos.keys()) activeOtherUsers.add(uid);
         if (state.anim) {
           for (const uid of Object.keys(state.anim.otherTrajectories)) activeOtherUsers.add(uid);
         }
@@ -813,8 +822,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const dz = pz - prevZ;
           const moved = Math.hypot(dx, dz);
           if (moved > 1e-5 && moved < 5) {
-            const axis = new THREE.Vector3(dz, 0, -dx).normalize();
-            ball.rotateOnWorldAxis(axis, moved / BALL_RADIUS);
+            tmpRollAxis.set(dz, 0, -dx).normalize();
+            ball.rotateOnWorldAxis(tmpRollAxis, moved / BALL_RADIUS);
           }
 
           const dCup = Math.hypot(px - course.hole.cup.pos.x, pz - course.hole.cup.pos.z);
@@ -877,7 +886,6 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         const introAge = (nowMs - course.builtAt) / 1000;
         const cameraMode = store.cameraMode;
 
-        const desiredTarget = new THREE.Vector3();
         let desiredDist: number;
         let desiredEl: number;
 
@@ -919,7 +927,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           desiredTarget.set(tx, heightAt(hole, tx, tz), tz);
         }
 
-        const desiredPos = new THREE.Vector3(
+        desiredPos.set(
           desiredTarget.x + Math.sin(state.camYaw) * Math.cos(desiredEl) * desiredDist,
           desiredTarget.y + Math.sin(desiredEl) * desiredDist,
           desiredTarget.z + Math.cos(state.camYaw) * Math.cos(desiredEl) * desiredDist,
@@ -933,20 +941,25 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         camera.lookAt(state.camTarget);
       }
 
-      // 6. Bursts de efeito (poeira, água, brilho).
-      state.bursts = state.bursts.filter((b) => {
-        const age = nowMs - b.startedAt;
-        if (age > b.ttlMs) {
-          scene.remove(b.sprite);
-          (b.sprite.material as THREE.Material).dispose();
-          return false;
+      // 6. Bursts de efeito (poeira, água, brilho) — mutação in-place sem alocar array por frame.
+      if (state.bursts.length > 0) {
+        let writeIdx = 0;
+        for (let i = 0; i < state.bursts.length; i++) {
+          const b = state.bursts[i]!;
+          const age = nowMs - b.startedAt;
+          if (age > b.ttlMs) {
+            scene.remove(b.sprite);
+            (b.sprite.material as THREE.Material).dispose();
+            continue;
+          }
+          const f = age / b.ttlMs;
+          const s = b.fromScale + (b.toScale - b.fromScale) * f;
+          b.sprite.scale.set(s, s, 1);
+          (b.sprite.material as THREE.SpriteMaterial).opacity = 1 - f;
+          state.bursts[writeIdx++] = b;
         }
-        const f = age / b.ttlMs;
-        const s = b.fromScale + (b.toScale - b.fromScale) * f;
-        b.sprite.scale.set(s, s, 1);
-        (b.sprite.material as THREE.SpriteMaterial).opacity = 1 - f;
-        return true;
-      });
+        state.bursts.length = writeIdx;
+      }
 
       // 7. Preview da mira.
       if (state.aimDirty) {
@@ -1152,16 +1165,20 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 }
 
 function disposeGroup(group: THREE.Object3D): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
   group.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    mesh.geometry?.dispose();
+    if (mesh.geometry) geos.add(mesh.geometry);
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     if (Array.isArray(mat)) {
-      for (const m of mat) m.dispose();
-    } else {
-      mat?.dispose();
+      for (const m of mat) mats.add(m);
+    } else if (mat) {
+      mats.add(mat);
     }
   });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
 }
 
 function coincidentOffsets(
@@ -1435,6 +1452,10 @@ function pointToSegDist(px: number, pz: number, ax: number, az: number, bx: numb
   return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
+const _previewColA = new THREE.Color();
+const _previewColMid = new THREE.Color(0xffe066);
+const _previewColHigh = new THREE.Color(0xff5252);
+
 function updatePreview(
   state: {
     preview: THREE.Points;
@@ -1486,13 +1507,12 @@ function updatePreview(
   state.preview.geometry.setDrawRange(0, drawn);
   // Cor do indicador reflete a força (verde -> amarelo -> vermelho)
   const mat = state.preview.material as THREE.PointsMaterial;
-  const c = new THREE.Color();
   if (power < 0.5) {
-    c.setHex(0x6dff8e).lerp(new THREE.Color(0xffe066), power * 2);
+    _previewColA.setHex(0x6dff8e).lerp(_previewColMid, power * 2);
   } else {
-    c.setHex(0xffe066).lerp(new THREE.Color(0xff5252), (power - 0.5) * 2);
+    _previewColA.setHex(0xffe066).lerp(_previewColHigh, (power - 0.5) * 2);
   }
-  mat.color.copy(c);
+  mat.color.copy(_previewColA);
   state.preview.visible = drawn > 0;
   state.previewVisible = drawn > 0;
 }

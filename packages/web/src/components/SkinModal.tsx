@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
 import { useJolfPreferences } from '../stores/jolfPreferences';
 import { BallPreview3D } from '../three/BallPreview3D';
@@ -11,7 +11,10 @@ import {
   parseBallCosmetics,
   type BallCosmetics,
 } from '../three/ballSkins';
-import { generateHatThumbnails, generateSkinThumbnails } from '../three/ballThumbnails';
+import {
+  generateHatThumbnailsProgressive,
+  generateSkinThumbnailsProgressive,
+} from '../three/ballThumbnails';
 import {
   HatIcon,
   IconCheck,
@@ -38,28 +41,22 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
   const [skinThumbs, setSkinThumbs] = useState<Record<string, string>>({});
   const [hatThumbs, setHatThumbs] = useState<Record<string, string>>({});
 
-  const cos = parseBallCosmetics(rawSkin);
+  const cos = useMemo(() => parseBallCosmetics(rawSkin), [rawSkin]);
   const activeSkin = BALL_SKINS.find((s) => s.id === cos.skin) ?? BALL_SKINS[0]!;
   const activeColor = BALL_COLORS.find((c) => c.id === cos.color) ?? BALL_COLORS[0]!;
   const activeHat = BALL_HATS.find((h) => h.id === cos.hat) ?? BALL_HATS[0]!;
   const activeTrail = BALL_TRAILS.find((tr) => tr.id === cos.trail) ?? BALL_TRAILS[0]!;
 
-  // Gera miniaturas 3D reais sob demanda para a aba ativa (0 KB de rede, cacheadas em memória).
+  // Gera miniaturas 3D reais sob demanda de forma progressiva por frame (zero travamento, 0 KB de rede).
   useEffect(() => {
     if (tab === 'skin') {
-      const id = window.requestAnimationFrame(() => {
-        setSkinThumbs(generateSkinThumbnails(cos.color));
-      });
-      return () => window.cancelAnimationFrame(id);
+      return generateSkinThumbnailsProgressive(cos.color, setSkinThumbs);
     }
     if (tab === 'hat') {
-      const id = window.requestAnimationFrame(() => {
-        setHatThumbs(generateHatThumbnails(cos.skin, cos.color));
-      });
-      return () => window.cancelAnimationFrame(id);
+      return generateHatThumbnailsProgressive(cos.color, setHatThumbs);
     }
     return undefined;
-  }, [tab, cos.skin, cos.color]);
+  }, [tab, cos.color]);
 
   const update = (patch: Partial<BallCosmetics>) => {
     const next: BallCosmetics = { ...cos, ...patch };
@@ -201,6 +198,7 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                       <img
                         src={thumb}
                         alt={skin.label}
+                        decoding="async"
                         className="h-14 w-14 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.45)] transition-transform group-hover:scale-110"
                       />
                     ) : (
@@ -284,6 +282,7 @@ export function SkinModal({ t, onClose, onSelectSkin }: SkinModalProps) {
                       <img
                         src={thumb}
                         alt={hat.label}
+                        decoding="async"
                         className="h-14 w-14 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.5)] transition-transform group-hover:scale-110"
                       />
                     ) : (

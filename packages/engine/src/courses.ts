@@ -271,9 +271,9 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
 }
 
 /**
- * 10 fases artesanais de alta complexidade (5 de dificuldade média e 5 difíceis).
- * Cada pista possui identidade espacial própria, rotas de risco vs. recompensa
- * e sinergia intencional entre as mecânicas da engine do JOLF.
+ * 20 fases artesanais de alta complexidade (5 de dificuldade média e 15 difíceis).
+ * Cada pista possui identidade espacial própria, narrativa ambiental, rotas de
+ * risco vs. recompensa e sinergia intencional entre as mecânicas da engine do JOLF.
  */
 export const COURSES_100: readonly CourseBlueprint[] = [
   // =========================================================================
@@ -749,5 +749,542 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [11.4, 4.7, 0.44],
     ],
     superWalls: [[13.86, 2.55, 13.86, 4.45]],
+  },
+
+  // =========================================================================
+  // 11 — O Aqueduto dos Ventos (Difícil · Par 5 · Sunset · Ridge)
+  // Antigo aqueduto romano sob o crepúsculo: impulso turbo sobre o arco
+  // elevado, bifurcação entre a cisterna norte (tabela elástica com vento
+  // contrário) e a comporta sul (passarela entre reservatórios sob vento
+  // cruzado e portão deslizante) até o santuário do vale.
+  // =========================================================================
+  {
+    id: 11,
+    name: 'O Aqueduto dos Ventos',
+    theme: 'sunset',
+    archetype: 'ridge',
+    par: 5,
+    grid: [
+      '......######.',
+      'T###..#....##',
+      '...#####...##',
+      '......###.###',
+      '......####C##',
+    ],
+    chamfers: [
+      [3, 1, 'NE'],
+      [3, 2, 'SW'],
+      [6, 0, 'NW'],
+      [11, 0, 'NE'],
+      [12, 4, 'SE'],
+    ],
+    boosts: [[3, 2, 1, 0, 14.5]],
+    ramps: [[4, 2, 1, 0, 1.2]],
+    superWalls: [[11.86, 0.2, 11.86, 0.92]],
+    fans: [
+      [9, 0, -1, 0, 9.0],
+      [7, 3, 1, 0, 9.0],
+    ],
+    movingWalls: [[8.5, 4.5, 0.21, Math.PI / 2, 0, 0.21, 1.65, 0]],
+    surfaces: [
+      [12, 1, 'water', 0.55],
+      [6, 3, 'water', 0.45],
+      [8, 3, 'water', 0.45],
+      [6, 4, 'sand', 0.5],
+      [12, 4, 'sand', 0.5],
+    ],
+    bumpers: [[11.5, 3.2, 0.44]],
+  },
+
+  // =========================================================================
+  // 12 — A Confeitaria do Relojoeiro (Difícil · Par 5 · Candy · Arena)
+  // Caixa de música açucarada: salão central com dois batedores de 4 pás em
+  // contra-rotação, vitrine norte com turbo e espelho neon a 45° para descer
+  // direto na câmara do buraco, ou galeria sul com comporta deslizante e
+  // repulsor doce protegendo a abordagem.
+  // =========================================================================
+  {
+    id: 12,
+    name: 'A Confeitaria do Relojoeiro',
+    theme: 'candy',
+    archetype: 'arena',
+    par: 5,
+    grid: [
+      '..########..',
+      'T#########..',
+      '###.####.###',
+      '.#######.#C#',
+      '..##########',
+      '......###...',
+    ],
+    chamfers: [
+      [2, 0, 'NW'],
+      [1, 3, 'SW'],
+      [11, 2, 'NE'],
+      [11, 4, 'SE'],
+    ],
+    boosts: [[5, 0, 1, 0, 15.0]],
+    superWalls: [[9.25, 0.15, 9.85, 0.75]],
+    sweepers: [
+      [4, 2, 2.6, 0.9, 4],
+      [6, 3, 2.6, -0.9, 4],
+    ],
+    movingWalls: [[8.5, 4.5, 0.21, Math.PI / 2, 0, 0.21, 1.7, 0.4]],
+    magnets: [[10.5, 2.2, 2.0, -9.0]],
+    surfaces: [
+      [1, 3, 'sand', 0.55],
+      [2, 4, 'water', 0.65],
+      [6, 5, 'water', 0.6],
+      [7, 5, 'sand', 0.5],
+      [11, 2, 'sand', 0.55],
+      [11, 4, 'sand', 0.55],
+    ],
+    bumpers: [[9.35, 3.9, 0.42]],
+  },
+
+  // =========================================================================
+  // 13 — O Observatório do Eclipse (Difícil · Par 5 · Night · Island)
+  // Quatro plataformas astronômicas suspensas no vazio ligadas apenas por
+  // portais: o Anel Norte usa um estilingue gravitacional orbital; o Anel
+  // Sul testa controle no gelo com portão deslizante; ambos convergem no
+  // Domo do Eclipse, onde um repulsor solar exige orbitar até o buraco.
+  // =========================================================================
+  {
+    id: 13,
+    name: 'O Observatório do Eclipse',
+    theme: 'night',
+    archetype: 'island',
+    par: 5,
+    grid: [
+      '...####......',
+      '...####..####',
+      'T##......####',
+      '###......##C#',
+      '...####..####',
+      '...####......',
+    ],
+    chamfers: [
+      [6, 1, 'SE'],
+      [12, 1, 'NE'],
+      [12, 4, 'SE'],
+    ],
+    walls: [[10.0, 2.2, 10.0, 3.4]],
+    superWalls: [[6.86, 1.05, 6.86, 1.85]],
+    portals: [
+      [2.35, 2.45, 3.65, 1.45, 0x00e5ff],
+      [6.35, 0.65, 9.65, 1.55, 0xffe600],
+      [2.35, 3.55, 3.65, 4.55, 0xff40ff],
+      [6.35, 4.55, 9.65, 4.45, 0x4dff88],
+    ],
+    magnets: [
+      [5.1, 0.75, 2.9, 10.5],
+      [10.5, 2.75, 2.1, -9.5],
+    ],
+    movingWalls: [[5.0, 4.5, 0.22, Math.PI / 2, 0, 0.25, 1.65, 0]],
+    surfaces: [
+      [4, 4, 'ice', 0.16],
+      [5, 4, 'ice', 0.16],
+      [4, 5, 'ice', 0.16],
+      [5, 5, 'ice', 0.16],
+      [6, 5, 'water', 0.55],
+      [12, 2, 'sand', 0.55],
+      [12, 4, 'sand', 0.55],
+    ],
+    bumpers: [[11.0, 1.65, 0.44]],
+  },
+
+  // =========================================================================
+  // 14 — A Catedral de Cristal (Difícil · Par 5 · Glacier · Fork)
+  // Planta gótica esculpida em gelo: a Galeria do Órgão ao norte exige
+  // precisão no gelo sob ventos cruzados e espelho neon a 45°; a Cripta
+  // Congelada ao sul combina turbo, rampa íngreme e portão deslizante,
+  // convergindo no coro guardado por um pêndulo giratório.
+  // =========================================================================
+  {
+    id: 14,
+    name: 'A Catedral de Cristal',
+    theme: 'glacier',
+    archetype: 'fork',
+    par: 5,
+    grid: [
+      '...#######...',
+      '...#.....#...',
+      'T###.....####',
+      '.###.....##C#',
+      '...#.....####',
+      '...#.....#...',
+      '...#######...',
+    ],
+    chamfers: [
+      [3, 0, 'NW'],
+      [3, 6, 'SW'],
+      [9, 6, 'SE'],
+      [12, 2, 'NE'],
+      [12, 4, 'SE'],
+    ],
+    superWalls: [[9.25, 0.12, 9.88, 0.75]],
+    boosts: [[3, 6, 1, 0, 14.0]],
+    ramps: [[4, 6, 1, 0, 1.25]],
+    fans: [
+      [5, 0, 0, 1, 8.0],
+      [7, 0, -1, 0, 8.5],
+    ],
+    movingWalls: [[8.0, 6.5, 0.21, Math.PI / 2, 0, 0.21, 1.65, 0.5]],
+    sweepers: [[10, 3, 2.35, 0.95, 2]],
+    surfaces: [
+      [4, 0, 'ice', 0.16],
+      [5, 0, 'ice', 0.16],
+      [6, 0, 'ice', 0.16],
+      [7, 0, 'ice', 0.16],
+      [8, 0, 'ice', 0.16],
+      [9, 1, 'ice', 0.18],
+      [10, 2, 'ice', 0.22],
+      [10, 4, 'ice', 0.22],
+      [12, 2, 'water', 0.55],
+      [12, 4, 'water', 0.55],
+      [12, 3, 'sand', 0.55],
+    ],
+    bumpers: [[9.35, 3.5, 0.44]],
+  },
+
+  // =========================================================================
+  // 15 — As Catacumbas do Faraó (Difícil · Par 5 · Desert · Dogleg)
+  // Labirinto ancestral em S: laje de entrada força tabela inicial; um portal
+  // dourado oculto recompensa o ricochete cirúrgico na parede neon; a rota
+  // principal atravessa a câmara do portão deslizante, o salão das pás e a
+  // rampa do sarcófago rumo à câmara do tesouro.
+  // =========================================================================
+  {
+    id: 15,
+    name: 'As Catacumbas do Faraó',
+    theme: 'desert',
+    archetype: 'dogleg',
+    par: 5,
+    grid: [
+      'T####..#####',
+      '.####..###C#',
+      '...###.###.#',
+      '...#######.#',
+      '...###..####',
+      '...######...',
+    ],
+    chamfers: [
+      [4, 0, 'NE'],
+      [3, 5, 'SW'],
+      [11, 0, 'NE'],
+      [11, 4, 'SE'],
+    ],
+    walls: [[2.0, 0.0, 2.0, 1.35]],
+    superWalls: [[4.86, 0.9, 4.86, 1.7]],
+    portals: [[4.35, 0.55, 7.65, 0.55, 0xffe600]],
+    movingWalls: [[6.5, 3.5, 0.21, Math.PI / 2, 0, 0.21, 1.7, 0]],
+    sweepers: [[8, 3, 2.35, -1.0, 2]],
+    ramps: [[8, 4, 1, 0, 1.2]],
+    boosts: [[11, 3, 0, -1, 13.5]],
+    surfaces: [
+      [1, 0, 'sand', 0.45],
+      [4, 3, 'water', 0.55],
+      [9, 2, 'water', 0.55],
+      [5, 5, 'sand', 0.5],
+      [7, 0, 'sand', 0.55],
+      [11, 0, 'sand', 0.5],
+    ],
+    bumpers: [[8.5, 1.5, 0.44]],
+  },
+
+  // =========================================================================
+  // 16 — O Jardim das Comportas (Difícil · Par 5 · Meadow · Dogleg)
+  // Terraços botânicos em cascata: duas comportas hidráulicas em fases
+  // opostas abrem o corredor do turbo, uma brisa lateral ameaça jogar a bola
+  // no canal antes do pátio do chafariz de 4 pás, com parede elástica no
+  // fundo do green para tabelas técnicas.
+  // =========================================================================
+  {
+    id: 16,
+    name: 'O Jardim das Comportas',
+    theme: 'meadow',
+    archetype: 'dogleg',
+    par: 5,
+    grid: [
+      'T####........',
+      '.####........',
+      '...#####.....',
+      '......######.',
+      '.......######',
+      '........###C#',
+    ],
+    chamfers: [
+      [4, 0, 'NE'],
+      [3, 2, 'SW'],
+      [7, 2, 'NE'],
+      [11, 3, 'NE'],
+      [12, 4, 'NE'],
+      [12, 5, 'SE'],
+      [8, 5, 'SW'],
+    ],
+    movingWalls: [
+      [2.5, 0.5, 0.21, Math.PI / 2, 0, 0.21, 1.5, 0],
+      [3.5, 1.75, 0.21, 0, 0.21, 0, 1.5, Math.PI],
+    ],
+    boosts: [[4, 2, 1, 0, 14.5]],
+    fans: [[6, 2, 0, 1, 9.5]],
+    sweepers: [[9, 4, 2.75, 0.85, 4]],
+    superWalls: [[12.86, 4.2, 12.86, 5.4]],
+    surfaces: [
+      [1, 1, 'water', 0.55],
+      [2, 1, 'sand', 0.55],
+      [6, 3, 'water', 0.55],
+      [7, 4, 'water', 0.55],
+      [11, 3, 'water', 0.55],
+      [8, 5, 'sand', 0.5],
+      [12, 4, 'sand', 0.55],
+    ],
+    bumpers: [[10.65, 3.65, 0.44]],
+  },
+
+  // =========================================================================
+  // 17 — O Pinball do Crepúsculo (Difícil · Par 4 · Sunset · Pinball)
+  // Mesa de fliperama artesanal no mirante do pôr do sol: anteparas centrais
+  // dividem a arena em galerias, lançador turbo no topo, bumerangues neon,
+  // núcleo gravitacional no centro curvando trajetórias, postes simétricos
+  // nas entradas dos canais e barra deslizante protegendo o dreno inferior.
+  // =========================================================================
+  {
+    id: 17,
+    name: 'O Pinball do Crepúsculo',
+    theme: 'sunset',
+    archetype: 'pinball',
+    par: 4,
+    grid: [
+      '.#########.',
+      '###########',
+      'T#########C',
+      '###########',
+      '.#########.',
+      '..#######..',
+    ],
+    chamfers: [
+      [1, 0, 'NW'],
+      [9, 0, 'NE'],
+      [1, 4, 'SW'],
+      [9, 4, 'SE'],
+      [2, 5, 'SW'],
+      [8, 5, 'SE'],
+    ],
+    walls: [
+      [2.2, 1.5, 2.2, 3.5],
+      [8.3, 1.65, 8.3, 3.35],
+    ],
+    superWalls: [
+      [4.2, 1.3, 5.2, 0.7],
+      [4.2, 3.7, 5.2, 4.3],
+      [10.86, 1.25, 10.86, 1.95],
+      [10.86, 3.05, 10.86, 3.75],
+    ],
+    boosts: [[3, 0, 1, 0, 16.0]],
+    magnets: [[5.5, 2.5, 3.0, 11.0]],
+    movingWalls: [[5.5, 4.65, 0.28, 0, 0.45, 0, 1.85, 0]],
+    bumpers: [
+      [3.6, 1.6, 0.46],
+      [3.6, 3.4, 0.46],
+      [7.1, 1.5, 0.46],
+      [7.1, 3.5, 0.46],
+    ],
+    surfaces: [
+      [5, 5, 'water', 0.45],
+      [3, 5, 'sand', 0.5],
+      [7, 5, 'sand', 0.5],
+    ],
+  },
+
+  // =========================================================================
+  // 18 — A Usina de Caramelo (Difícil · Par 5 · Candy · Ridge)
+  // Linha de produção suspensa sobre tanques de calda: duas rampas ortogonais
+  // (leste e sul) ligadas por um cotovelo refrigerado de gelo sob exaustão,
+  // com tubo de entrega (portal) no setor norte acessível via portão
+  // deslizante e tabela elástica.
+  // =========================================================================
+  {
+    id: 18,
+    name: 'A Usina de Caramelo',
+    theme: 'candy',
+    archetype: 'ridge',
+    par: 5,
+    grid: [
+      'T##...#####',
+      '###.###.###',
+      '..#######.#',
+      '.......####',
+      '.......####',
+      '.......####',
+      '......###C#',
+    ],
+    chamfers: [
+      [2, 0, 'NE'],
+      [2, 2, 'SW'],
+      [6, 0, 'NW'],
+      [10, 0, 'NE'],
+      [6, 6, 'SW'],
+      [10, 6, 'SE'],
+    ],
+    boosts: [[2, 2, 1, 0, 14.5]],
+    ramps: [
+      [3, 2, 1, 0, 1.15],
+      [8, 3, 0, 1, 1.2],
+    ],
+    portals: [[9.5, 0.5, 6.5, 6.5, 0x00e5ff]],
+    movingWalls: [[7.5, 0.5, 0.21, Math.PI / 2, 0, 0.21, 1.75, 0]],
+    superWalls: [[10.86, 0.2, 10.86, 0.85]],
+    fans: [
+      [8, 1, 0, -1, 9.0],
+      [10, 4, -1, 0, 9.0],
+    ],
+    surfaces: [
+      [4, 1, 'water', 0.42],
+      [6, 1, 'water', 0.42],
+      [7, 2, 'ice', 0.16],
+      [8, 2, 'ice', 0.16],
+      [8, 1, 'ice', 0.16],
+      [9, 1, 'ice', 0.16],
+      [7, 3, 'water', 0.45],
+      [7, 4, 'water', 0.45],
+      [9, 3, 'water', 0.42],
+      [9, 4, 'water', 0.42],
+      [7, 5, 'sand', 0.5],
+      [10, 6, 'sand', 0.55],
+    ],
+    bumpers: [[7.5, 6.5, 0.44]],
+  },
+
+  // =========================================================================
+  // 19 — A Fortaleza Polar (Difícil · Par 6 · Glacier · Arena)
+  // Cidadela ártica em orientação norte-sul ao redor de um lago congelado:
+  // repulsor na praça de entrada divide o ataque entre o Bastião Oeste
+  // (turbo + rampa), a Passarela Central de alto risco (gelo, vento cruzado
+  // e hélice sobre o lago) e o Bastião Leste (gelo, portão deslizante e
+  // muralha elástica), todos convergindo na torre sul.
+  // =========================================================================
+  {
+    id: 19,
+    name: 'A Fortaleza Polar',
+    theme: 'glacier',
+    archetype: 'arena',
+    par: 6,
+    grid: [
+      '.....#T#.....',
+      '.###########.',
+      '###...#...###',
+      '###..###..###',
+      '###...#...###',
+      '.###########.',
+      '.....#C#.....',
+    ],
+    chamfers: [
+      [1, 1, 'NW'],
+      [11, 1, 'NE'],
+      [1, 5, 'SW'],
+      [11, 5, 'SE'],
+      [5, 6, 'SW'],
+      [7, 6, 'SE'],
+    ],
+    magnets: [[6.5, 1.65, 2.2, -10.5]],
+    boosts: [[1, 1, 0, 1, 14.0]],
+    ramps: [[1, 2, 0, 1, 1.2]],
+    fans: [[6, 2, 1, 0, 8.5]],
+    sweepers: [[6, 3, 2.2, 1.1, 2]],
+    movingWalls: [[11.0, 3.5, 0.28, 0, 0.5, 0, 1.75, 0]],
+    superWalls: [[12.86, 2.2, 12.86, 4.8]],
+    surfaces: [
+      [3, 1, 'ice', 0.18],
+      [4, 1, 'ice', 0.18],
+      [8, 1, 'ice', 0.18],
+      [9, 1, 'ice', 0.18],
+      [6, 2, 'ice', 0.16],
+      [6, 3, 'ice', 0.16],
+      [6, 4, 'ice', 0.16],
+      [5, 3, 'water', 0.45],
+      [7, 3, 'water', 0.45],
+      [0, 3, 'water', 0.5],
+      [2, 3, 'sand', 0.55],
+      [10, 3, 'water', 0.55],
+      [11, 2, 'ice', 0.16],
+      [11, 3, 'ice', 0.16],
+      [11, 4, 'ice', 0.16],
+      [5, 6, 'sand', 0.55],
+      [7, 6, 'sand', 0.55],
+    ],
+    bumpers: [
+      [5.35, 5.55, 0.44],
+      [7.65, 5.55, 0.44],
+    ],
+  },
+
+  // =========================================================================
+  // 20 — A Câmara do Infinito (Difícil · Par 6 · Night · Fork)
+  // Templo cósmico em três atos: comporta de entrada, escolha entre a Ala
+  // das Estrelas (gelo, turbo e portal de dobra direto ao santuário) e a
+  // Forja Gravitacional (rampa, vento contrário, tabela elástica e portão),
+  // culminando no Santuário do Infinito guardado por hélices gêmeas, repulsor
+  // frontal e espelho cósmico atrás do buraco.
+  // =========================================================================
+  {
+    id: 20,
+    name: 'A Câmara do Infinito',
+    theme: 'night',
+    archetype: 'fork',
+    par: 6,
+    grid: [
+      '...######.....',
+      '...#....#..###',
+      'T###....#..###',
+      '.###....####C#',
+      '...#....#..###',
+      '...#....#..###',
+      '...######.....',
+    ],
+    chamfers: [
+      [3, 0, 'NW'],
+      [8, 0, 'NE'],
+      [3, 6, 'SW'],
+      [8, 6, 'SE'],
+      [13, 1, 'NE'],
+      [13, 5, 'SE'],
+    ],
+    movingWalls: [
+      [2.2, 2.5, 0.22, Math.PI / 2, 0, 0.25, 1.65, 0],
+      [8.5, 4.5, 0.21, 0, 0.21, 0, 1.75, 1.1],
+    ],
+    magnets: [
+      [3.5, 1.5, 2.1, 8.5],
+      [11.5, 3.5, 1.8, -8.5],
+    ],
+    boosts: [
+      [7, 0, 1, 0, 15.5],
+      [9, 3, 1, 0, 14.5],
+    ],
+    portals: [[8.45, 0.55, 11.55, 1.55, 0x00e5ff]],
+    ramps: [[4, 6, 1, 0, 1.25]],
+    fans: [[7, 6, -1, 0, 9.0]],
+    superWalls: [
+      [8.86, 5.15, 8.86, 6.2],
+      [13.86, 2.55, 13.86, 4.45],
+    ],
+    sweepers: [
+      [12, 2, 1.85, 1.05, 2],
+      [12, 4, 1.85, -1.05, 2],
+    ],
+    surfaces: [
+      [4, 0, 'ice', 0.16],
+      [5, 0, 'ice', 0.16],
+      [6, 0, 'ice', 0.16],
+      [11, 2, 'water', 0.55],
+      [11, 4, 'water', 0.55],
+      [13, 2, 'sand', 0.55],
+      [13, 4, 'sand', 0.55],
+    ],
+    bumpers: [
+      [13.2, 1.55, 0.42],
+      [13.2, 5.45, 0.42],
+    ],
   },
 ];

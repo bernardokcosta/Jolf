@@ -116,6 +116,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    useJolfStore.getState().setCanvasMounted(true);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -432,7 +433,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         }
       }
 
-      // 2. Reconstrói o campo quando não há animação nem fila pendente.
+      // 2. Expira pausa pós-tacada e reconstrói o campo só quando toda animação + pausa terminarem.
+      if (state.postShotHold && nowMs >= state.postShotHold.untilMs) {
+        state.postShotHold = null;
+      }
       if (previewCourseId && previewCourseId >= 1 && previewCourseId <= COURSES_100.length) {
         const previewKey = `preview:${previewCourseId}`;
         if (state.course?.key !== previewKey) {
@@ -462,6 +466,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         snap &&
         !state.anim &&
         state.animQueue.length === 0 &&
+        !state.postShotHold &&
         state.course?.key !== desiredKey
       ) {
         rebuildTo(snap);
@@ -470,6 +475,17 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       const course = state.course;
       if (course) {
         startNextAnim(course, nowMs);
+      }
+
+      // Libera displaySnapshot na UI apenas quando não há tacada animando, na fila ou em pausa pós-tacada.
+      if (
+        snap &&
+        !state.anim &&
+        state.animQueue.length === 0 &&
+        !state.postShotHold &&
+        (store.animatingShot || store.displaySnapshot !== snap)
+      ) {
+        store.commitDisplaySnapshot();
       }
 
       // 3. Atualiza animações do cenário (água, ventiladores, varredor, bandeira).
@@ -601,13 +617,39 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             state.trail.visible = false;
             if (endPt && done.outcome === 'water') {
               spawnBurst(state, endPt, 'sprites/splash.webp', 2.4);
+              const shooterName =
+                snap.players.find((p) => p.userId === done.userId)?.name ?? '';
+              store.revealShotOutcome({
+                id: done.shotId,
+                userId: done.userId,
+                playerName: shooterName,
+                outcome: 'water',
+              });
             } else if (endPt && done.outcome === 'holed') {
               state.holedUsers.add(done.userId);
               spawnBurst(state, endPt, 'sprites/sparkle.webp', 2.8);
               playSfx('hole', store.context?.audio);
+              const shooterName =
+                snap.players.find((p) => p.userId === done.userId)?.name ?? '';
+              store.revealShotOutcome({
+                id: done.shotId,
+                userId: done.userId,
+                playerName: shooterName,
+                outcome: 'holed',
+              });
             }
-            if (endPt) {
-              state.postShotHold = { pos: { ...endPt }, untilMs: nowMs + 550 };
+            const transitionPending =
+              (desiredKey !== null && course.key !== desiredKey) || snap.phase === 'finished';
+            const holdMs = transitionPending
+              ? 1100
+              : done.outcome === 'holed' || done.outcome === 'water'
+                ? 750
+                : 450;
+            if (endPt || transitionPending) {
+              state.postShotHold = {
+                pos: endPt ? { ...endPt } : { ...course.hole.cup.pos },
+                untilMs: nowMs + holdMs,
+              };
             }
             // Se houver outra tacada na fila, começa já neste frame (zero salto de câmera!).
             const nextAnim = startNextAnim(course, nowMs);
@@ -791,6 +833,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           snap.phase === 'playing' &&
           snap.currentPlayerId === store.context?.userId &&
           !state.anim &&
+          state.animQueue.length === 0 &&
+          !state.postShotHold &&
+          desiredKey === course.key &&
           me &&
           !me.holedHole &&
           !me.pickedUpHole &&
@@ -931,7 +976,18 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
     const canAim = (): { ball: Point2 } | null => {
       const { snapshot: snap, context, pending } = useJolfStore.getState();
-      if (!snap || !context || state.anim || state.animQueue.length > 0 || pending) return null;
+      if (
+        !snap ||
+        !context ||
+        state.anim ||
+        state.animQueue.length > 0 ||
+        state.postShotHold ||
+        pending
+      ) {
+        return null;
+      }
+      const desiredKey = snap.holeSeed ? `${snap.holeSeed}:${snap.holeIndex}` : null;
+      if (!desiredKey || state.course?.key !== desiredKey) return null;
       if (snap.phase !== 'playing' || snap.currentPlayerId !== context.userId) return null;
       const me = snap.players.find((p) => p.userId === context.userId);
       if (!me || me.holedHole || me.pickedUpHole || me.left) return null;
@@ -1072,6 +1128,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
     return () => {
       state.disposed = true;
+      useJolfStore.getState().setCanvasMounted(false);
       observer.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);

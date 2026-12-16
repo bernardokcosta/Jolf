@@ -66,7 +66,12 @@ function errorText(t: TranslationStrings, code: string | null): string | null {
 }
 
 export function App() {
-  const snapshot = useJolfStore((s) => s.snapshot);
+  const rawSnapshot = useJolfStore((s) => s.snapshot);
+  const displaySnapshot = useJolfStore((s) => s.displaySnapshot);
+  const snapshot = displaySnapshot ?? rawSnapshot;
+  const animatingShot = useJolfStore((s) => s.animatingShot);
+  const revealedShot = useJolfStore((s) => s.revealedShot);
+  const clearRevealedShot = useJolfStore((s) => s.clearRevealedShot);
   const context = useJolfStore((s) => s.context);
   const loading = useJolfStore((s) => s.loading);
   const standaloneMenu = useJolfStore((s) => s.standaloneMenu);
@@ -126,10 +131,10 @@ export function App() {
 
   // Compensa diferença de relógio (clock skew) entre o PC do jogador e o servidor Veyvox!
   useEffect(() => {
-    if (snapshot?.serverNow !== undefined) {
-      setClockOffsetMs(snapshot.serverNow - Date.now());
+    if (rawSnapshot?.serverNow !== undefined) {
+      setClockOffsetMs(rawSnapshot.serverNow - Date.now());
     }
-  }, [snapshot?.revision, snapshot?.serverNow]);
+  }, [rawSnapshot?.revision, rawSnapshot?.serverNow]);
 
   useEffect(() => {
     document.documentElement.lang = effectiveLang;
@@ -155,31 +160,31 @@ export function App() {
     };
   }, [musicEnabled, musicVolume, context?.audio.deafened]);
 
-  // Toast breve quando alguém emboca ou cai na água
-  const lastShotId = snapshot?.lastShot?.id ?? null;
-  const lastShotOutcome = snapshot?.lastShot?.outcome ?? null;
-  const lastShotUserId = snapshot?.lastShot?.userId ?? null;
+  // Toast breve quando alguém emboca ou cai na água — só após a bola chegar lá no 3D!
   const currentHoleIndex = snapshot?.holeIndex ?? 0;
   useEffect(() => {
-    if (!lastShotId || !lastShotOutcome || (lastShotOutcome !== 'holed' && lastShotOutcome !== 'water')) {
+    if (!revealedShot) {
       setShotToast(null);
       return;
     }
-    const shooterName = snapshot?.players.find((p) => p.userId === lastShotUserId)?.name ?? '';
-    const label = lastShotOutcome === 'holed' ? t.shotHoled : t.shotWater;
-    setShotToast(shooterName ? `${shooterName} · ${label}` : label);
-    const timer = window.setTimeout(() => setShotToast(null), 2600);
+    const label = revealedShot.outcome === 'holed' ? t.shotHoled : t.shotWater;
+    setShotToast(revealedShot.playerName ? `${revealedShot.playerName} · ${label}` : label);
+    const timer = window.setTimeout(() => {
+      setShotToast(null);
+      clearRevealedShot();
+    }, 2600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastShotId]);
+  }, [revealedShot?.id]);
 
   useEffect(() => {
     setShotToast(null);
-  }, [currentHoleIndex]);
+    clearRevealedShot();
+  }, [currentHoleIndex, clearRevealedShot]);
 
   // Sincroniza skin salva do jogador com a sala assim que entra ou hidrata do Veyvox.
-  const myServerSkin = snapshot?.players.find((p) => p.userId === context?.userId)?.skin ?? 'classic';
-  const myInRoom = !!snapshot?.players.some((p) => p.userId === context?.userId && !p.left);
+  const myServerSkin = rawSnapshot?.players.find((p) => p.userId === context?.userId)?.skin ?? 'classic';
+  const myInRoom = !!rawSnapshot?.players.some((p) => p.userId === context?.userId && !p.left);
   useEffect(() => {
     if (!myInRoom || !ballSkin || myServerSkin === ballSkin) return;
     void command({ type: 'setSkin', skin: ballSkin });
@@ -224,7 +229,7 @@ export function App() {
 
   const me = context?.userId ?? null;
   const isHost = !!snapshot && me === snapshot.hostId;
-  const myTurn = !!snapshot && snapshot.phase === 'playing' && snapshot.currentPlayerId === me;
+  const myTurn = !animatingShot && !!snapshot && snapshot.phase === 'playing' && snapshot.currentPlayerId === me;
   const currentPlayerName =
     snapshot?.players.find((p) => p.userId === snapshot.currentPlayerId)?.name ?? '';
   const activePlayers = snapshot ? snapshot.players.filter((p) => !p.left) : [];
@@ -511,7 +516,7 @@ export function App() {
             ) : (
               `${t.waitTurn} ${currentPlayerName}…`
             )}
-            {snapshot.turnDeadlineAt && (() => {
+            {!animatingShot && snapshot.turnDeadlineAt && (() => {
               const remainingMs = Math.max(0, snapshot.turnDeadlineAt - (nowMs + clockOffsetMs));
               return (
                 <span

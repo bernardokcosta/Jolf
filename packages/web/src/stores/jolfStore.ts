@@ -17,10 +17,26 @@ import { useJolfPreferences } from './jolfPreferences';
 
 export type CameraMode = 'follow' | 'overview';
 
+export interface RevealedShotEvent {
+  id: number;
+  userId: string;
+  playerName: string;
+  outcome: 'holed' | 'water';
+}
+
 interface JolfState {
   transport: JolfTransport | null;
   context: JolfHostContextState | null;
+  /** Snapshot autoritativo mais recente do servidor (usado para revision e física). */
   snapshot: JolfSnapshot | null;
+  /** Snapshot visual exibido pela UI (só avança após a animação da bola terminar). */
+  displaySnapshot: JolfSnapshot | null;
+  /** True enquanto há uma tacada sendo animada no canvas 3D (ou pausa pós-tacada). */
+  animatingShot: boolean;
+  /** True enquanto o GameCanvas está montado para conduzir animações. */
+  canvasMounted: boolean;
+  /** Evento de tacada (água/embocou) revelado exatamente no impacto no 3D. */
+  revealedShot: RevealedShotEvent | null;
   loading: boolean;
   /** True quando aberto fora do Veyvox aguardando criar/entrar em sala. */
   standaloneMenu: boolean;
@@ -47,6 +63,10 @@ interface JolfState {
   }) => Promise<void>;
   setAimPower: (power: number | null) => void;
   toggleCameraMode: () => void;
+  setCanvasMounted: (mounted: boolean) => void;
+  revealShotOutcome: (event: RevealedShotEvent) => void;
+  clearRevealedShot: () => void;
+  commitDisplaySnapshot: () => void;
   dispose: () => void;
 }
 
@@ -73,6 +93,38 @@ function errorCode(e: unknown): string {
 }
 
 export const useJolfStore = create<JolfState>((set, get) => {
+  const applyIncomingSnapshot = (
+    next: JolfSnapshot,
+    extra: Partial<JolfState> = {},
+  ) => {
+    const state = get();
+    const curDisplay = state.displaySnapshot;
+    const shouldHoldForAnimation =
+      state.canvasMounted &&
+      curDisplay !== null &&
+      curDisplay.phase === 'playing' &&
+      next.phase !== 'lobby' &&
+      (state.animatingShot ||
+        (next.lastShot !== null &&
+          next.lastShot.id > (curDisplay.lastShot?.id ?? 0) &&
+          next.lastShot.holeIndex === curDisplay.holeIndex));
+
+    if (shouldHoldForAnimation) {
+      set({
+        ...extra,
+        snapshot: next,
+        animatingShot: true,
+      });
+    } else {
+      set({
+        ...extra,
+        snapshot: next,
+        displaySnapshot: next,
+        animatingShot: false,
+      });
+    }
+  };
+
   const attachTransport = async (transport: JolfTransport) => {
     unsubscribeInvalidated?.();
     unsubscribeInvalidated = null;
@@ -130,6 +182,10 @@ export const useJolfStore = create<JolfState>((set, get) => {
     transport: null,
     context: null,
     snapshot: null,
+    displaySnapshot: null,
+    animatingShot: false,
+    canvasMounted: false,
+    revealedShot: null,
     loading: true,
     standaloneMenu: false,
     connecting: false,
@@ -181,6 +237,9 @@ export const useJolfStore = create<JolfState>((set, get) => {
         transport: null,
         context: null,
         snapshot: null,
+        displaySnapshot: null,
+        animatingShot: false,
+        revealedShot: null,
         loading: false,
         connecting: false,
         standaloneMenu: true,
@@ -196,7 +255,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
       set({ pending: true });
       try {
         const next = await transport.sendCommand({ type: 'join', gameId: GAME_ID });
-        set({ snapshot: next, pending: false, error: null });
+        applyIncomingSnapshot(next, { pending: false, error: null });
         return true;
       } catch (e) {
         set({ pending: false });
@@ -222,7 +281,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
           const next = await transport.readState();
           const prev = get().snapshot;
           if (!prev || next.revision >= prev.revision) {
-            set({ snapshot: next, loading: false, error: null });
+            applyIncomingSnapshot(next, { loading: false, error: null });
           } else {
             set({ loading: false, error: null });
           }
@@ -276,7 +335,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
         const next = await transport.sendCommand(body);
         const prev = get().snapshot;
         if (!prev || next.revision >= prev.revision) {
-          set({ snapshot: next, aimPower: null });
+          applyIncomingSnapshot(next, { aimPower: null });
         }
         set({ pending: false, error: null });
       } catch (e) {
@@ -297,6 +356,27 @@ export const useJolfStore = create<JolfState>((set, get) => {
     toggleCameraMode: () =>
       set((s) => ({ cameraMode: s.cameraMode === 'follow' ? 'overview' : 'follow' })),
 
+    setCanvasMounted: (mounted) =>
+      set((s) =>
+        mounted
+          ? { canvasMounted: true }
+          : {
+              canvasMounted: false,
+              displaySnapshot: s.snapshot,
+              animatingShot: false,
+            },
+      ),
+
+    revealShotOutcome: (event) => set({ revealedShot: event }),
+
+    clearRevealedShot: () => set({ revealedShot: null }),
+
+    commitDisplaySnapshot: () =>
+      set((s) => ({
+        displaySnapshot: s.snapshot,
+        animatingShot: false,
+      })),
+
     dispose: () => {
       unsubscribeInvalidated?.();
       unsubscribeInvalidated = null;
@@ -305,6 +385,9 @@ export const useJolfStore = create<JolfState>((set, get) => {
         transport: null,
         context: null,
         snapshot: null,
+        displaySnapshot: null,
+        animatingShot: false,
+        revealedShot: null,
         standaloneMenu: false,
         connecting: false,
       });

@@ -98,4 +98,85 @@ describe('jolfStore.join', () => {
     });
     useJolfStore.getState().dispose();
   });
+
+  it('segura displaySnapshot durante animação de tacada até commitDisplaySnapshot', async () => {
+    const before: JolfSnapshot = {
+      roomId: 'r1',
+      phase: 'playing',
+      revision: 10,
+      hostId: 'me',
+      players: [
+        {
+          userId: 'me',
+          name: 'Eu',
+          left: false,
+          ball: { x: 1, z: 1 },
+          strokes: 10,
+          holeStrokes: 1,
+          holedHole: false,
+          pickedUpHole: false,
+          holesCompleted: 5,
+          closedHoles: 5,
+          closedHoleStrokes: 9,
+        },
+      ],
+      holeIndex: 6,
+      totalHoles: 6,
+      holeSeed: 'r1:hole:6',
+      par: 3,
+      currentPlayerId: 'me',
+      lastShot: null,
+      turnDeadlineAt: null,
+    };
+    const afterVictory: JolfSnapshot = {
+      ...before,
+      phase: 'finished',
+      revision: 11,
+      currentPlayerId: null,
+      lastShot: {
+        id: 1,
+        userId: 'me',
+        holeIndex: 6,
+        angleRad: 0,
+        power: 0.4,
+        from: { x: 1, z: 1 },
+        outcome: 'holed',
+        penaltyStrokes: 0,
+        animDurationMs: 2500,
+      },
+    };
+    const transport: JolfTransport = {
+      mode: 'local',
+      ready: async () => {
+        throw new Error('não usado');
+      },
+      getContext: () => null,
+      readState: async () => afterVictory,
+      sendCommand: async () => afterVictory,
+      onInvalidated: () => () => {},
+      onContextChanged: () => () => {},
+      leaveRoom: vi.fn(),
+      minimize: vi.fn(),
+      dispose: vi.fn(),
+    };
+    useJolfStore.setState({
+      transport,
+      snapshot: before,
+      displaySnapshot: before,
+      canvasMounted: true,
+      animatingShot: false,
+      error: null,
+    });
+
+    await useJolfStore.getState().command({ type: 'shoot', angleRad: 0, power: 0.4 });
+    // Snapshot autoritativo já tem vitória, mas displaySnapshot segura até a bola cair!
+    expect(useJolfStore.getState().snapshot?.phase).toBe('finished');
+    expect(useJolfStore.getState().displaySnapshot?.phase).toBe('playing');
+    expect(useJolfStore.getState().animatingShot).toBe(true);
+
+    useJolfStore.getState().commitDisplaySnapshot();
+    expect(useJolfStore.getState().displaySnapshot?.phase).toBe('finished');
+    expect(useJolfStore.getState().animatingShot).toBe(false);
+    useJolfStore.getState().dispose();
+  });
 });

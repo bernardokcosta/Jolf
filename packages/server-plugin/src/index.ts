@@ -126,7 +126,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
   const matches = new Map<string, JolfMatch>();
   const settleAttempts = new Map<string, number>();
   const settleGaveUp = new Set<string>();
-  const lastBotActAt = new Map<string, number>();
+  const botReadyAt = new Map<string, { revision: number; readyAt: number }>();
 
   function assertRoomChannel(roomId: string, channelId: string): JolfMatch {
     const match = matches.get(roomId);
@@ -140,7 +140,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     matches.delete(match.roomId);
     settleAttempts.delete(match.roomId);
     settleGaveUp.delete(match.roomId);
-    lastBotActAt.delete(match.roomId);
+    botReadyAt.delete(match.roomId);
   }
 
   function maybeDrop(match: JolfMatch): void {
@@ -277,14 +277,22 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       for (const match of [...matches.values()]) {
         try {
           match.tick();
-          // Se for a vez de um bot no Veyvox, joga após breve intervalo (para a animação anterior rodar).
+          // Se for a vez de um bot no Veyvox, espera a animação da tacada anterior terminar.
           if (match.currentPhase === 'playing') {
             const snap = match.snapshot();
             const cur = snap.players.find((p) => p.userId === snap.currentPlayerId);
             if (cur?.isBot && snap.holeSeed) {
-              const prevAt = lastBotActAt.get(match.roomId) ?? 0;
-              if (now - prevAt >= 1800) {
-                lastBotActAt.set(match.roomId, now);
+              let schedule = botReadyAt.get(match.roomId);
+              if (!schedule || schedule.revision !== snap.revision) {
+                const shotAnim = snap.lastShot?.animDurationMs ?? 0;
+                const holeChangedExtra =
+                  snap.lastShot && snap.lastShot.holeIndex !== snap.holeIndex ? 1100 : 0;
+                const delay = Math.min(13_500, Math.max(1800, shotAnim + holeChangedExtra + 450));
+                schedule = { revision: snap.revision, readyAt: now + delay };
+                botReadyAt.set(match.roomId, schedule);
+              }
+              if (now >= schedule.readyAt) {
+                botReadyAt.delete(match.roomId);
                 const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
                 const otherBalls = snap.players
                   .filter(
@@ -313,8 +321,10 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
                 );
               }
             } else {
-              lastBotActAt.set(match.roomId, now);
+              botReadyAt.delete(match.roomId);
             }
+          } else {
+            botReadyAt.delete(match.roomId);
           }
           if (match.currentPhase === 'finished' && !match.finishNotificationDone) {
             if ((settleAttempts.get(match.roomId) ?? 0) >= MAX_SETTLE_ATTEMPTS) {
@@ -353,6 +363,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       matches.clear();
       settleAttempts.clear();
       settleGaveUp.clear();
+      botReadyAt.clear();
     },
   };
 }

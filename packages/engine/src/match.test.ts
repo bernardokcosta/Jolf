@@ -138,21 +138,54 @@ describe('JolfMatch', () => {
     }
   });
 
-  it('tick: turno estourado recolhe o jogador atual', () => {
+  it('tick: 1º timeout aplica +1 e passa a vez sem pular fase; 2º consecutivo recolhe o jogador', () => {
     const { match, join, advanceClock } = setup();
     join('u2');
     let snap = match.snapshot();
     snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
 
+    // 1º timeout do host: cobra +1 tacada, passa a vez e NÃO elimina do buraco.
     advanceClock(31_000);
     match.tick();
     snap = match.snapshot();
-    const host = snap.players.find((p) => p.userId === 'host')!;
+    let host = snap.players.find((p) => p.userId === 'host')!;
+    expect(host.pickedUpHole).toBe(false);
+    expect(host.holeStrokes).toBe(1);
+    expect(host.strokes).toBe(1);
+    expect(snap.holeIndex).toBe(1);
+    expect(snap.currentPlayerId).toBe('u2');
+
+    // u2 joga normalmente; volta para o host.
+    snap = match.command(
+      { userId: 'u2', name: 'u2' },
+      { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+    );
+    expect(snap.currentPlayerId).toBe('host');
+
+    // 2º timeout consecutivo do host sem jogar: agora recolhe o buraco cobrando o restante.
+    advanceClock(31_000);
+    match.tick();
+    snap = match.snapshot();
+    host = snap.players.find((p) => p.userId === 'host')!;
     expect(host.pickedUpHole).toBe(true);
-    // Timeout cobra o restante até o teto: ficar parado nunca sai de graça.
     expect(host.holeStrokes).toBe(10);
     expect(host.strokes).toBe(10);
     expect(snap.currentPlayerId).toBe('u2');
+  });
+
+  it('shoot com movimento soma duração da animação ao turnDeadlineAt do próximo jogador', () => {
+    const { match, join } = setup();
+    join('u2');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    const baseNow = snap.serverNow!;
+
+    snap = match.command(
+      { userId: 'host', name: 'Host' },
+      { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0.6 },
+    );
+    expect(snap.lastShot?.animDurationMs).toBeGreaterThan(0);
+    expect(snap.turnDeadlineAt).toBe(baseNow + 30_000 + snap.lastShot!.animDurationMs!);
   });
 
   it('todos saindo no meio da partida não trava nem avança buraco infinito', () => {

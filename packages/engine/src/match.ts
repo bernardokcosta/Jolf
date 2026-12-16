@@ -76,6 +76,8 @@ export interface JolfShotEvent {
   otherBalls?: { userId: string; pos: Point2 }[];
   outcome: 'rest' | 'holed' | 'water' | 'timeout';
   penaltyStrokes: number;
+  /** Duração estimada (ms) da animação desta tacada (para bots e deadline do próximo turno). */
+  animDurationMs?: number;
 }
 
 export interface JolfStanding {
@@ -203,6 +205,7 @@ export class JolfMatch {
   private matchSeq = 1;
   private holeStartedAt = 0;
   private turnDeadlineAt: number | null = null;
+  private readonly consecutiveTimeouts = new Map<string, number>();
   private finishNotified = false;
 
   constructor(
@@ -485,9 +488,10 @@ export class JolfMatch {
     return this.snapshot();
   }
 
-  private setupHole(index: number, afterUserId: string | null): void {
+  private setupHole(index: number, afterUserId: string | null, extraDelayMs = 0): void {
     this.holeIndex = index;
     this.holeStartedAt = this.deps.now();
+    this.consecutiveTimeouts.clear();
     const seed =
       this.matchSeq === 1
         ? `${this.roomId}:hole:${index}`
@@ -508,11 +512,11 @@ export class JolfMatch {
     }
     this.currentPlayerId = null;
     this.turnDeadlineAt = null;
-    this.advanceTurn(afterUserId);
+    this.advanceTurn(afterUserId, extraDelayMs);
   }
 
   /** Passa a vez ao próximo jogador ativo que ainda não terminou o buraco. */
-  private advanceTurn(fromUserId: string | null): void {
+  private advanceTurn(fromUserId: string | null, extraDelayMs = 0): void {
     const order = [...this.players.keys()];
     if (order.length === 0) return;
     const startIdx = fromUserId ? order.indexOf(fromUserId) : -1;
@@ -521,7 +525,7 @@ export class JolfMatch {
       if (!candidate || candidate.left) continue;
       if (candidate.holedHole || candidate.pickedUpHole) continue;
       this.currentPlayerId = candidate.userId;
-      this.turnDeadlineAt = this.deps.now() + TURN_TIMEOUT_MS;
+      this.turnDeadlineAt = this.deps.now() + TURN_TIMEOUT_MS + Math.max(0, extraDelayMs);
       return;
     }
     // Todos terminaram o buraco: consolida o buraco fechado e avança
@@ -539,7 +543,7 @@ export class JolfMatch {
         this.phase = 'finished';
         this.notifyFinishIfNeeded();
       } else {
-        this.setupHole(this.holeIndex + 1, fromUserId);
+        this.setupHole(this.holeIndex + 1, fromUserId, extraDelayMs + (extraDelayMs > 0 ? 1100 : 0));
       }
     }
   }
@@ -598,6 +602,12 @@ export class JolfMatch {
       }
     }
 
+    this.consecutiveTimeouts.delete(person.userId);
+    const animDurationMs =
+      result.trajectory.length > 2
+        ? Math.min(12_000, Math.round((result.trajectory.length / 60) * 1000) + 750)
+        : 0;
+
     this.lastShot = {
       id: ++this.shotSeq,
       userId: person.userId,
@@ -609,6 +619,7 @@ export class JolfMatch {
       ...(otherBalls.length > 0 ? { otherBalls } : {}),
       outcome: result.outcome,
       penaltyStrokes: penalty,
+      ...(animDurationMs > 0 ? { animDurationMs } : {}),
     };
 
     if (!p.holedHole && p.holeStrokes >= MAX_STROKES_PER_HOLE) {
@@ -616,7 +627,7 @@ export class JolfMatch {
       p.holesCompleted++;
     }
 
-    this.advanceTurn(person.userId);
+    this.advanceTurn(person.userId, animDurationMs);
     this.bump(false);
     return this.snapshot();
   }
@@ -624,8 +635,9 @@ export class JolfMatch {
   /**
    * Tick de 1s do host: (1) poda quem saiu do canal de voz sem dar leave
    * (aba fechada) — senão salas fantasmas vivem para sempre em buracos
-   * infinitos; (2) turno estourado recolhe o atual cobrando o restante
-   * até o teto de tacadas (ficar parado nunca pode ser vantajoso).
+   * infinitos; (2) no 1º turno estourado do jogador no buraco, aplica +1
+   * tacada e passa a vez sem eliminar do buraco; no 2º consecutivo (AFK),
+   * recolhe o buraco cobrando o restante até o teto de tacadas.
    */
   tick(): void {
     if (this.pruneAbsent()) this.bump(true);
@@ -635,11 +647,22 @@ export class JolfMatch {
     if (this.deps.now() < this.turnDeadlineAt) return;
     const p = this.players.get(this.currentPlayerId);
     if (!p || p.left || p.holedHole || p.pickedUpHole) return;
-    const missing = Math.max(0, MAX_STROKES_PER_HOLE - p.holeStrokes);
-    p.holeStrokes += missing;
-    p.strokes += missing;
-    p.pickedUpHole = true;
-    p.holesCompleted++;
+    const timeouts = (this.consecutiveTimeouts.get(p.userId) ?? 0) + 1;
+    this.consecutiveTimeouts.set(p.userId, timeouts);
+    if (timeouts < 2) {
+      p.holeStrokes++;
+      p.strokes++;
+      if (p.holeStrokes >= MAX_STROKES_PER_HOLE) {
+        p.pickedUpHole = true;
+        p.holesCompleted++;
+      }
+    } else {
+      const missing = Math.max(0, MAX_STROKES_PER_HOLE - p.holeStrokes);
+      p.holeStrokes += missing;
+      p.strokes += missing;
+      p.pickedUpHole = true;
+      p.holesCompleted++;
+    }
     const from = this.currentPlayerId;
     this.advanceTurn(from);
     this.bump(false);

@@ -73,7 +73,12 @@ export function parseCommandBody(body: JolfCommandBody): JolfCommand {
 
 export function estimateLastShotAnimMs(snap: JolfSnapshot): number {
   const shot = snap.lastShot;
-  if (!shot || !snap.holeSeed || shot.holeIndex !== snap.holeIndex) return 900;
+  if (!shot) return 900;
+  const holeChangedExtra = shot.holeIndex !== snap.holeIndex ? 1200 : 0;
+  if (typeof shot.animDurationMs === 'number' && shot.animDurationMs > 0) {
+    return Math.min(13_500, Math.max(950, shot.animDurationMs + holeChangedExtra + 350));
+  }
+  if (!snap.holeSeed || shot.holeIndex !== snap.holeIndex) return 900 + holeChangedExtra;
   const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
   const res = simulateShot(
     hole,
@@ -84,7 +89,7 @@ export function estimateLastShotAnimMs(snap: JolfSnapshot): number {
     shot.sweeperTime0 ?? 0,
   );
   const animMs = (res.trajectory.length / 60) * 1000;
-  return Math.min(12000, Math.max(950, Math.round(animMs) + 750));
+  return Math.min(12_000, Math.max(950, Math.round(animMs) + 750));
 }
 
 export class LocalTransport implements JolfTransport {

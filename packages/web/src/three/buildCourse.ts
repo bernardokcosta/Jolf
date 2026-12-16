@@ -325,7 +325,8 @@ function buildBoostTexture(): THREE.CanvasTexture | null {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
   const bg = ctx.createLinearGradient(0, 0, 0, 256);
   bg.addColorStop(0, '#041221');
   bg.addColorStop(0.5, '#0a2740');
@@ -367,7 +368,8 @@ function buildPortalTexture(hexColor: number): THREE.CanvasTexture | null {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
   const col = new THREE.Color(hexColor);
   const css = `#${col.getHexString()}`;
   const grad = ctx.createRadialGradient(128, 128, 10, 128, 128, 124);
@@ -410,7 +412,8 @@ function buildHazardStripeTexture(): THREE.CanvasTexture | null {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 128;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
   ctx.fillStyle = '#facc15';
   ctx.fillRect(0, 0, 256, 128);
   ctx.fillStyle = '#18181b';
@@ -448,7 +451,8 @@ function buildBarrierStripeTexture(): THREE.CanvasTexture | null {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 128;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, 256, 128);
   ctx.fillStyle = '#ef4444';
@@ -1321,7 +1325,7 @@ export function buildCourse(hole: Hole): CourseScene {
 
     const isInsideFloor = (px: number, pz: number): boolean =>
       floorRects.some(
-        (r) => px >= r.minX + 0.08 && px <= r.maxX - 0.08 && pz >= r.minZ + 0.08 && pz <= r.maxZ - 0.08,
+        (r) => px >= r.minX - 0.02 && px <= r.maxX + 0.02 && pz >= r.minZ - 0.02 && pz <= r.maxZ + 0.02,
       );
 
     const computeClippedRadii = (ox: number, oz: number, maxR: number, segs = 64): number[] => {

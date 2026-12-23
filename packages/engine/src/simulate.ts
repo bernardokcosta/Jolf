@@ -1,4 +1,6 @@
 import {
+  heightAt,
+  LEDGE_MAX_STEP,
   rectContains,
   slopeAt,
   surfaceAt,
@@ -32,6 +34,8 @@ export const MAX_SHOT_SPEED = 15;
 export const SPEED_CAP = 48;
 export const DEFAULT_WALL_RESTITUTION = 0.72;
 export const SWEEPER_RESTITUTION = 0.85;
+/** Meia largura do braço do varredor (contato e zona em que a bola não pode repousar). */
+const SWEEPER_ARM_HALF_WIDTH = 0.14;
 export const BALL_RESTITUTION = 0.88;
 /** Gravidade efetiva sobre slopes: aceleração = -SLOPE_GRAVITY * gradiente. */
 export const SLOPE_GRAVITY = 12;
@@ -142,6 +146,39 @@ function collideSegment(
   return true;
 }
 
+/**
+ * Laterais de morros/rampas/platôs são sólidas para quem está embaixo: sem isto
+ * a bola "escalava" o morro ao encostar na lateral. Quem está em cima passa
+ * livre e cai pela borda; a subida pela frente da rampa não tem degrau.
+ */
+function collideLedges(hole: Hole, pos: Point2, vel: Vec2): boolean {
+  let hit = false;
+  for (const patch of hole.heights) {
+    const r = patch.rect;
+    const cx = Math.max(r.minX, Math.min(r.maxX, pos.x));
+    const cz = Math.max(r.minZ, Math.min(r.maxZ, pos.z));
+    let nx = pos.x - cx;
+    let nz = pos.z - cz;
+    const dist = Math.hypot(nx, nz);
+    // dist ~0: o centro já está sobre o patch (a bola está em cima dele).
+    if (dist < 1e-9 || dist >= BALL_RADIUS) continue;
+    nx /= dist;
+    nz /= dist;
+    const top = patch.height0 + patch.gradX * (cx - r.minX) + patch.gradZ * (cz - r.minZ);
+    const below = heightAt(hole, cx + nx * 1e-3, cz + nz * 1e-3);
+    if (top - below <= LEDGE_MAX_STEP) continue;
+    pos.x = cx + nx * BALL_RADIUS;
+    pos.z = cz + nz * BALL_RADIUS;
+    const vn = vel.x * nx + vel.z * nz;
+    if (vn < 0) {
+      vel.x -= (1 + DEFAULT_WALL_RESTITUTION) * vn * nx;
+      vel.z -= (1 + DEFAULT_WALL_RESTITUTION) * vn * nz;
+    }
+    hit = true;
+  }
+  return hit;
+}
+
 export function movingWallSegment(
   mw: MovingWall,
   time: number,
@@ -229,7 +266,9 @@ function isInsideSweeperReach(hole: Hole, pos: Point2): boolean {
   for (const sw of hole.sweepers) {
     if (sw.length <= 0 || Math.abs(sw.angularSpeed) < 1e-4) continue;
     const dist = Math.hypot(pos.x - sw.center.x, pos.z - sw.center.z);
-    if (dist < sw.length + BALL_RADIUS + 0.18) return true;
+    // Exatamente o alcance do contato: com folga extra, a bola parada logo além da
+    // ponta esperava um golpe que nunca vinha e a tacada durava 30 s.
+    if (dist < sw.length + BALL_RADIUS + SWEEPER_ARM_HALF_WIDTH) return true;
   }
   return false;
 }
@@ -244,8 +283,7 @@ function collideSweeper(
 ): boolean {
   const blades = sweeper.blades ?? 1;
   const baseAngle = sweeper.angle0 + sweeper.angularSpeed * time;
-  const armHalfWidth = 0.14;
-  const minDist = BALL_RADIUS + armHalfWidth;
+  const minDist = BALL_RADIUS + SWEEPER_ARM_HALF_WIDTH;
   let hitAny = false;
 
   for (let b = 0; b < blades; b++) {
@@ -482,6 +520,8 @@ export function simulateShot(
         lastContactStep = step;
       }
 
+      if (collideLedges(hole, pos, vel)) lastContactStep = step;
+
       for (const wall of hole.walls) {
         if (collideSegment(pos, vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {
           lastContactStep = step;
@@ -658,6 +698,19 @@ function simulateMultiBallShot(
 
   if (speed0 === 0) return buildResult(0);
 
+  // Bolas que já começam sobrepostas (todas no tee, ou devolvidas ao mesmo ponto
+  // pela água) não colidem até se separarem: senão a tacada de um jogador era
+  // transferida inteira para a bola do outro.
+  const minBallDist = BALL_RADIUS * 2;
+  const ghostPairs = new Set<number>();
+  for (let i = 0; i < balls.length; i++) {
+    for (let j = i + 1; j < balls.length; j++) {
+      const a = balls[i]!.pos;
+      const b = balls[j]!.pos;
+      if (Math.hypot(b.x - a.x, b.z - a.z) < minBallDist) ghostPairs.add(i * balls.length + j);
+    }
+  }
+
   let finalStep = MAX_STEPS;
   for (let step = 1; step <= MAX_STEPS; step++) {
     let maxSpeed = 0;
@@ -723,7 +776,6 @@ function simulateMultiBallShot(
       Math.min(MAX_SUBSTEPS, Math.ceil(travel / (BALL_RADIUS / 2)) || 1),
     );
     const subDt = SIM_DT / substeps;
-    const minBallDist = BALL_RADIUS * 2;
 
     for (let sub = 1; sub <= substeps; sub++) {
       const subTime = sweeperTime0 + (step - 1) * SIM_DT + sub * subDt;
@@ -745,7 +797,14 @@ function simulateMultiBallShot(
           const dx = b.pos.x - a.pos.x;
           const dz = b.pos.z - a.pos.z;
           const dist = Math.hypot(dx, dz);
-          if (dist < minBallDist) {
+          const pairKey = i * balls.length + j;
+          if (dist >= minBallDist) {
+            ghostPairs.delete(pairKey);
+          } else if (
+            !ghostPairs.has(pairKey) &&
+            // Uma em cima do morro e outra embaixo não se tocam.
+            Math.abs(heightAt(hole, a.pos.x, a.pos.z) - heightAt(hole, b.pos.x, b.pos.z)) < minBallDist
+          ) {
             const nx = dist > 1e-9 ? dx / dist : 1;
             const nz = dist > 1e-9 ? dz / dist : 0;
             const overlap = (minBallDist - dist) * 0.5;
@@ -822,6 +881,8 @@ function simulateMultiBallShot(
           b.portalCooldown = nextCd;
           b.lastContactStep = step;
         }
+
+        if (collideLedges(hole, b.pos, b.vel)) b.lastContactStep = step;
 
         for (const wall of hole.walls) {
           if (collideSegment(b.pos, b.vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {

@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   JolfError,
   JolfMatch,
+  collidableBalls,
   computeStandings,
   type JolfStanding,
 } from './match.js';
+import { generateHole } from './generator.js';
 
 function setup(voice: string[] | null = null) {
   let now = 1_000_000;
@@ -455,5 +457,35 @@ describe('JolfMatch', () => {
     expect(spectatorSnap.phase).toBe('playing');
     expect(spectatorSnap.holeIndex).toBe(1);
     expect(spectatorSnap.players.some((p) => p.userId === 'spec-1')).toBe(false);
+  });
+
+  it('tee é zona segura: quem ficou no spawn não bloqueia nem é empurrado', () => {
+    const { match, join } = setup();
+    join('u2');
+    join('u3');
+    let snap = match.snapshot();
+    snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
+    const { tee } = generateHole(snap.holeSeed!, snap.holeIndex).hole;
+    const shoot = (power: number, angleRad = 0) => {
+      const id = snap.currentPlayerId!;
+      snap = match.command(
+        { userId: id, name: id },
+        { type: 'shoot', revision: snap.revision, angleRad, power },
+      );
+    };
+    // Mesmo estado de quem caiu na água na 1ª tacada: contou tacada e está no tee.
+    shoot(0);
+    shoot(0);
+    shoot(0);
+    expect(snap.players.every((p) => p.holeStrokes === 1)).toBe(true);
+    expect(collidableBalls(snap.players, 'host', tee)).toEqual([]);
+
+    shoot(0.35);
+    const ball = (id: string) => snap.players.find((p) => p.userId === id)!.ball;
+    expect(ball('u2')).toEqual(tee);
+    expect(ball('u3')).toEqual(tee);
+    expect(ball('host')).not.toEqual(tee);
+    // Quem já saiu do tee volta a ser obstáculo de verdade.
+    expect(collidableBalls(snap.players, 'u2', tee).map((b) => b.userId)).toEqual(['host']);
   });
 });

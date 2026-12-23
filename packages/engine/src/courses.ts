@@ -6,6 +6,7 @@ import {
   type SurfaceKind,
   type WallSegment,
 } from './hole.js';
+import { COURSES_21_40 } from './courses2.js';
 import type { TrapKind } from './generator.js';
 import type { Point2 } from './types.js';
 
@@ -35,6 +36,10 @@ export interface CourseBlueprint {
   sweepers?: readonly [number, number, number?, number?, (1 | 2 | 4)?][];
   /** Rampas de 3 células em linha reta: [startX, startY, dirX, dirY, rise?]. */
   ramps?: readonly [number, number, 1 | -1 | 0, 1 | -1 | 0, number?][];
+  /** Rampas avulsas de 1 célula, de h0 (entrada) a h1 (saída): [cx, cy, dirX, dirY, h0, h1]. */
+  slopes?: readonly [number, number, 1 | -1 | 0, 1 | -1 | 0, number, number][];
+  /** Terraços planos elevados: [cx, cy, altura]. A bola cai livremente pelas bordas. */
+  plateaus?: readonly [number, number, number][];
   /** Faixas turbo [cx, cy, dirX, dirZ, speed?]. */
   boosts?: readonly [number, number, number, number, number?][];
   /** Portais pareados [ax, az, bx, bz, colorHex?] em coordenadas de célula. */
@@ -225,6 +230,21 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
     trapTypes.push('ramp');
   }
 
+  for (const [cx, cy, dx, dy, h0, h1] of bp.slopes ?? []) {
+    const g = (h1 - h0) / COURSE_CELL;
+    hole.heights.push({
+      rect: cellRect(cx, cy, 0),
+      height0: dx < 0 || dy < 0 ? h1 : h0,
+      gradX: dx * g,
+      gradZ: dy * g,
+    });
+    trapTypes.push('ramp');
+  }
+
+  for (const [cx, cy, height] of bp.plateaus ?? []) {
+    hole.heights.push({ rect: cellRect(cx, cy, 0), height0: height, gradX: 0, gradZ: 0 });
+  }
+
   for (const [cx, cy, dx, dz, speed] of bp.boosts ?? []) {
     const len = Math.hypot(dx, dz) || 1;
     hole.boosts!.push({
@@ -271,7 +291,7 @@ export function buildBlueprintHole(bp: CourseBlueprint): {
 }
 
 /**
- * 20 fases artesanais de alta complexidade (5 de dificuldade média e 15 difíceis).
+ * 40 fases artesanais (14 médias e 26 difíceis). As fases 21..40 ficam em `courses2.ts`.
  * Cada pista possui identidade espacial própria, narrativa ambiental, rotas de
  * risco vs. recompensa e sinergia intencional entre as mecânicas da engine do JOLF.
  */
@@ -663,7 +683,7 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [8, 5, 'SE'],
     ],
     walls: [
-      [0.0, 2.0, 2.0, 2.0],
+      [0.0, 2.0, 1.35, 2.0],
       [10.0, 1.35, 11.2, 1.35],
       [10.0, 3.65, 11.2, 3.65],
     ],
@@ -1287,4 +1307,5 @@ export const COURSES_100: readonly CourseBlueprint[] = [
       [13.2, 5.45, 0.42],
     ],
   },
+  ...COURSES_21_40,
 ];

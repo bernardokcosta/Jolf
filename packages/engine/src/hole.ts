@@ -174,6 +174,20 @@ export function slopeAt(hole: Hole, x: number, z: number): Vec2 {
 }
 
 /**
+ * Desnível máximo que a bola vence rolando. Acima disso a lateral do morro,
+ * rampa ou platô é um degrau: sólido para quem vem de baixo, livre para cair.
+ */
+export const LEDGE_MAX_STEP = 0.1;
+
+/**
+ * Sonda (em grade) se ir de `fromHeight` para `toHeight` exige escalar um
+ * degrau. `maxRise` é a maior subida legítima de rampa no passo da grade.
+ */
+export function isLedgeClimb(fromHeight: number, toHeight: number, maxRise: number): boolean {
+  return toHeight - fromHeight > maxRise;
+}
+
+/**
  * Superfície em (x,z). Zonas são avaliadas na ordem inversa: a última zona
  * que contém o ponto vence (permite pintar detalhes sobre o fundo 'grass').
  */

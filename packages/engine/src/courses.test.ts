@@ -4,16 +4,16 @@ import { generateHole, validateHolePath } from './generator.js';
 import { heightAt, rectContains, surfaceAt } from './hole.js';
 import { simulateShot } from './simulate.js';
 
-describe('COURSES_100 (catálogo de 20 fases artesanais)', () => {
-  it('possui exatamente 20 fases com IDs 1..20 e nomes únicos', () => {
-    expect(COURSES_100).toHaveLength(20);
+describe('COURSES_100 (catálogo de 40 fases artesanais)', () => {
+  it('possui exatamente 40 fases com IDs 1..40 e nomes únicos', () => {
+    expect(COURSES_100).toHaveLength(40);
     const ids = COURSES_100.map((c) => c.id);
     const names = new Set(COURSES_100.map((c) => c.name));
-    expect(ids).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
-    expect(names.size).toBe(20);
+    expect(ids).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(names.size).toBe(40);
   });
 
-  it('todas as 20 fases são jogáveis (caminho BFS válido, tee/cup limpos, elementos dentro do piso, par 2..9)', () => {
+  it('todas as 40 fases são jogáveis (caminho BFS válido, tee/cup limpos, elementos dentro do piso, par 2..9)', () => {
     for (const bp of COURSES_100) {
       const { hole, par } = buildBlueprintHole(bp);
       const floors = hole.floorRects ?? [hole.bounds];
@@ -61,12 +61,12 @@ describe('COURSES_100 (catálogo de 20 fases artesanais)', () => {
     }
   });
 
-  it('generateHole percorre todas as 20 fases sem repetir numa mesma sala', () => {
+  it('generateHole percorre todas as 40 fases sem repetir numa mesma sala', () => {
     const seen = new Set<number>();
-    for (let i = 1; i <= 20; i++) {
+    for (let i = 1; i <= 40; i++) {
       const { hole } = generateHole(`sala-teste:hole:${i}`, i);
       seen.add(hole.courseId!);
     }
-    expect(seen.size).toBe(20);
+    expect(seen.size).toBe(40);
   });
 });

@@ -1,5 +1,6 @@
 import {
   chooseBotShot,
+  collidableBalls,
   generateHole,
   JolfError,
   JolfMatch,
@@ -294,16 +295,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
               if (now >= schedule.readyAt) {
                 botReadyAt.delete(match.roomId);
                 const hole = generateHole(snap.holeSeed, snap.holeIndex).hole;
-                const otherBalls = snap.players
-                  .filter(
-                    (q) =>
-                      q.userId !== cur.userId &&
-                      !q.left &&
-                      q.holeStrokes > 0 &&
-                      !q.holedHole &&
-                      !q.pickedUpHole,
-                  )
-                  .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
+                const otherBalls = collidableBalls(snap.players, cur.userId, hole.tee);
                 const shot = chooseBotShot(
                   hole,
                   cur.ball,

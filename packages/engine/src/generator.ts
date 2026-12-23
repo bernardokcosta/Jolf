@@ -1,5 +1,7 @@
 import { buildBlueprintHole, COURSE_CELL, COURSES_100 } from './courses.js';
 import {
+  heightAt,
+  isLedgeClimb,
   surfaceAt,
   type Hole,
   type HoleArchetype,
@@ -12,7 +14,7 @@ import type { Point2 } from './types.js';
 /**
  * Seletor determinístico de fases do catálogo de 100 campos artesanais.
  *
- * Para cada sala/seed, embaralha as 100 fases de forma determinística
+ * Para cada sala/seed, embaralha as fases do catálogo de forma determinística
  * (sem repetição até percorrer todas as 100). Mesma (seed, holeIndex) ->
  * sempre exatamente a mesma fase no servidor e em qualquer cliente.
  */
@@ -89,6 +91,7 @@ export function validateHolePath(hole: Hole): boolean {
   if (cols <= 0 || rows <= 0) return false;
 
   const blocked = new Uint8Array(cols * rows);
+  const heights = new Float32Array(cols * rows);
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const x = hole.bounds.minX + (i + 0.5) * step;
@@ -117,6 +120,7 @@ export function validateHolePath(hole: Hole): boolean {
       }
       if (!b && surfaceAt(hole, x, z) === 'water') b = true;
       blocked[j * cols + i] = b ? 1 : 0;
+      heights[j * cols + i] = heightAt(hole, x, z);
     }
   }
 
@@ -162,6 +166,7 @@ export function validateHolePath(hole: Hole): boolean {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const n = ny * cols + nx;
       if (seen[n] || blocked[n]) continue;
+      if (isLedgeClimb(heights[cur]!, heights[n]!, 0.25)) continue;
       seen[n] = 1;
       queue.push(n);
     }
@@ -180,7 +185,7 @@ export function validateHolePath(hole: Hole): boolean {
 
 /**
  * Gera (seleciona) o buraco `holeIndex` de forma determinística a partir de
- * um baralho embaralhado das 100 fases artesanais.
+ * um baralho embaralhado das fases artesanais do catálogo.
  */
 export function generateHole(seed: string | number, holeIndex: number): GeneratedHole {
   const rawSeed = String(seed);

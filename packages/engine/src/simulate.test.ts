@@ -317,4 +317,75 @@ describe('simulateShot', () => {
     // O repulsor em z=5.2 empurra a bola (que passa em z=6.0) fortemente para +z.
     expect(rRep.endPos.z).toBeGreaterThan(rPlain.endPos.z + 0.8);
   });
+
+  describe('morros: lateral sólida, frente livre', () => {
+    const G = 1 / 4;
+    // Sobe em +x (4..8), platô (8..12), desce (12..16); z 4..8. Chão plano em volta.
+    const hill = baseHole({
+      cup: { pos: { x: 19, z: 11 }, radius: 0.45, captureSpeed: 5 },
+      heights: [
+        { rect: { minX: 4, maxX: 8, minZ: 4, maxZ: 8 }, height0: 0, gradX: G, gradZ: 0 },
+        { rect: { minX: 8, maxX: 12, minZ: 4, maxZ: 8 }, height0: 1, gradX: 0, gradZ: 0 },
+        { rect: { minX: 12, maxX: 16, minZ: 4, maxZ: 8 }, height0: 1, gradX: -G, gradZ: 0 },
+      ],
+    });
+    const maxHeight = (r: { trajectory: { x: number; z: number }[] }): number =>
+      Math.max(...r.trajectory.map((p) => heightAt(hill, p.x, p.z)));
+
+    it('bola que chega pela lateral quica em vez de escalar', () => {
+      for (const power of [0.3, 0.6, 1]) {
+        for (const x of [7, 10, 13]) {
+          const r = simulateShot(hill, { x, z: 1.5 }, Math.PI / 2, power);
+          expect(maxHeight(r), `x=${x} power=${power}`).toBe(0);
+          expect(r.endPos.z).toBeLessThan(4);
+        }
+      }
+    });
+
+    it('o mesmo vale com outras bolas em jogo e para a bola empurrada', () => {
+      const r = simulateShot(hill, { x: 10, z: 0.5 }, Math.PI / 2, 0.8, [
+        { userId: 'amigo', pos: { x: 10, z: 2 } },
+      ]);
+      expect(maxHeight(r)).toBe(0);
+      expect(maxHeight(r.otherBalls!.amigo!)).toBe(0);
+    });
+
+    it('subir pela frente da rampa continua funcionando', () => {
+      const r = simulateShot(hill, { x: 2, z: 6 }, 0, 0.9);
+      expect(maxHeight(r)).toBeCloseTo(1);
+      expect(r.endPos.x).toBeGreaterThan(8);
+    });
+
+    it('quem está em cima cai livremente pela borda', () => {
+      const r = simulateShot(hill, { x: 10, z: 6 }, Math.PI / 2, 0.5);
+      expect(r.endPos.z).toBeGreaterThan(8);
+      expect(heightAt(hill, r.endPos.x, r.endPos.z)).toBe(0);
+    });
+  });
+
+  describe('bolas sobrepostas no início da tacada', () => {
+    it('só a bola de quem bate se move, em qualquer direção e deslocamento', () => {
+      for (const off of [0, 0.18, 0.3]) {
+        for (let i = 0; i < 8; i++) {
+          const angle = (i * Math.PI) / 4;
+          const other = { x: 10 + off, z: 6 };
+          const alone = simulateShot(baseHole(), { x: 10, z: 6 }, angle, 0.3);
+          const r = simulateShot(baseHole(), { x: 10, z: 6 }, angle, 0.3, [
+            { userId: 'b', pos: other },
+          ]);
+          expect(r.otherBalls).toBeUndefined();
+          expect(r.endPos.x).toBeCloseTo(alone.endPos.x, 6);
+          expect(r.endPos.z).toBeCloseTo(alone.endPos.z, 6);
+        }
+      }
+    });
+
+    it('depois de se separarem, voltam a colidir', () => {
+      const hole = baseHole({ walls: [{ a: { x: 12, z: 0 }, b: { x: 12, z: 12 } }] });
+      const r = simulateShot(hole, { x: 10, z: 6 }, 0, 0.7, [
+        { userId: 'b', pos: { x: 9.9, z: 6 } },
+      ]);
+      expect(r.otherBalls?.b?.endPos.x).toBeLessThan(9.5);
+    });
+  });
 });

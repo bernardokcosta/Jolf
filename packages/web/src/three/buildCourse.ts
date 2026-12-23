@@ -10,6 +10,8 @@ import {
   type Sweeper,
 } from '@jolf/engine';
 import * as THREE from 'three';
+import { batchStaticMeshes } from './batchStatic';
+import { buildContactShade, buildLedgeTrim } from './groundDetail';
 import { getPbrTextureSet, preloadPbrTextures, type PbrSurfaceId } from './proceduralTextures';
 
 /**
@@ -500,7 +502,37 @@ function patchHeightAt(hole: Hole, patchIndex: number, x: number, z: number): nu
   );
 }
 
-function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette): THREE.Group {
+interface HillMaterials {
+  flatA: THREE.Material;
+  flatB: THREE.Material;
+  slopeA: THREE.Material;
+  slopeB: THREE.Material;
+  skirt: THREE.Material;
+}
+
+/** Relevo mais claro que o piso (e rampa entre os dois) para a altura ser legível de cima. */
+function buildHillMaterials(palette: ThemePalette): HillMaterials {
+  const grass = (id: 'grassA' | 'grassB', hex: number, light: number): THREE.Material =>
+    pbrStdMat(id, 2, 2, 0.28, {
+      color: new THREE.Color(hex).lerp(new THREE.Color(0xfff6c8), light),
+      metalness: 0,
+      envMapIntensity: 0.22,
+    });
+  return {
+    flatA: grass('grassA', palette.grassA, 0.34),
+    flatB: grass('grassB', palette.grassB, 0.34),
+    slopeA: grass('grassA', palette.grassA, 0.16),
+    slopeB: grass('grassB', palette.grassB, 0.16),
+    skirt: pbrStdMat('dirtSide', 2, 1, 0.55, {
+      color: palette.skirtColor,
+      metalness: 0,
+      envMapIntensity: 0.22,
+      side: THREE.DoubleSide,
+    }),
+  };
+}
+
+function buildHeightPatch(hole: Hole, patchIndex: number, mats: HillMaterials): THREE.Group {
   const patch = hole.heights[patchIndex]!;
   const w = patch.rect.maxX - patch.rect.minX;
   const d = patch.rect.maxZ - patch.rect.minZ;
@@ -517,13 +549,11 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
     pos.setY(i, patchHeightAt(hole, patchIndex, cx + lx, cz + lz) + 0.015);
   }
   topGeo.computeVertexNormals();
+  const checker = (Math.round(patch.rect.minX / CELL) + Math.round(patch.rect.minZ / CELL)) % 2 === 0;
+  const isFlat = patch.gradX === 0 && patch.gradZ === 0;
   const top = new THREE.Mesh(
     topGeo,
-    pbrStdMat('grassA', Math.max(2, w / 2), Math.max(2, d / 2), 0.28, {
-      color: palette.grassA,
-      metalness: 0,
-      envMapIntensity: 0.22,
-    }),
+    isFlat ? (checker ? mats.flatA : mats.flatB) : checker ? mats.slopeA : mats.slopeB,
   );
   top.position.set(cx, 0, cz);
   top.receiveShadow = true;
@@ -554,15 +584,7 @@ function buildHeightPatch(hole: Hole, patchIndex: number, palette: ThemePalette)
   for (let i = 0; i < vi; i++) uv.push((i % 4) * 0.5, i % 4 < 2 ? 1 : 0);
   skirtGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   skirtGeo.computeVertexNormals();
-  const skirt = new THREE.Mesh(
-    skirtGeo,
-    pbrStdMat('dirtSide', 2, 1, 0.55, {
-      color: palette.skirtColor,
-      metalness: 0,
-      envMapIntensity: 0.22,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const skirt = new THREE.Mesh(skirtGeo, mats.skirt);
   skirt.receiveShadow = true;
   skirt.castShadow = true;
   group.add(skirt);
@@ -769,11 +791,17 @@ function buildSkyDome(palette: ThemePalette): THREE.Group {
   const colors = new Float32Array(pos.count * 3);
   const top = new THREE.Color(palette.skyTop);
   const bot = new THREE.Color(palette.skyBottom);
+  // A câmera olha para baixo: é a parte de BAIXO da cúpula que aparece no jogo.
+  // Ela escurece com a profundidade, senão o fundo vira um cinza chapado.
+  const deep = top.clone().lerp(bot, 0.22).multiplyScalar(0.82);
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
-    const t = Math.max(0, Math.min(1, (y + 30) / 140));
-    c.copy(bot).lerp(top, Math.pow(t, 0.75));
+    if (y >= -30) {
+      c.copy(bot).lerp(top, Math.pow(Math.min(1, (y + 30) / 140), 0.75));
+    } else {
+      c.copy(bot).lerp(deep, Math.pow(Math.min(1, (-30 - y) / 125), 0.8));
+    }
     colors[i * 3] = c.r;
     colors[i * 3 + 1] = c.g;
     colors[i * 3 + 2] = c.b;
@@ -784,6 +812,7 @@ function buildSkyDome(palette: ThemePalette): THREE.Group {
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
+    toneMapped: false,
   });
   skyGroup.add(new THREE.Mesh(geo, mat));
 
@@ -981,6 +1010,7 @@ export function buildCourse(hole: Hole): CourseScene {
         group.add(bed);
 
         const waterTop = new THREE.Mesh(basinWaterGeo, waterMat);
+        waterTop.userData.noBatch = true;
         waterTop.rotation.x = -Math.PI / 2;
         waterTop.position.set(wx, -0.42, wz);
         waterTop.receiveShadow = true;
@@ -1014,7 +1044,8 @@ export function buildCourse(hole: Hole): CourseScene {
             pbr,
             waterTint: palette.waterTint,
             timeUniform: waterTimeUniform,
-            edgeFoam: true,
+            // Célula inteira de água emenda na vizinha: espuma marcaria a costura.
+            edgeFoam: zw < CELL - 0.01,
           })
         : zone.surface === 'ice'
           ? new THREE.MeshPhysicalMaterial({
@@ -1041,12 +1072,16 @@ export function buildCourse(hole: Hole): CourseScene {
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(zcx, zy + (isWater ? 0.032 : 0.022), zcz);
+    mesh.userData.noBatch = isWater;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
 
   // Patches de altura (rampas/platôs).
-  hole.heights.forEach((_, i) => group.add(buildHeightPatch(hole, i, palette)));
+  if (hole.heights.length > 0) {
+    const hillMats = buildHillMaterials(palette);
+    hole.heights.forEach((_, i) => group.add(buildHeightPatch(hole, i, hillMats)));
+  }
 
   // Paredes estilo trilho de mini-golfe com materiais PBR (normal + roughness + clearcoat).
   const WALL_H = 0.68;
@@ -1192,6 +1227,10 @@ export function buildCourse(hole: Hole): CourseScene {
       group.add(finialCap);
     }
   }
+
+  const ledgeTrim = buildLedgeTrim(hole, capMat);
+  if (ledgeTrim) group.add(ledgeTrim);
+  group.add(buildContactShade(hole, floorRects, WALL_T));
 
   // Bumpers estilizados com anel metálico, colar luminoso e cúpula brilhante.
   if (hole.bumpers.length > 0) {
@@ -1859,7 +1898,7 @@ export function buildCourse(hole: Hole): CourseScene {
   }
 
   // Decorações 3D estilizadas em pequenas ilhotas satélite SEMPRE FORA de hole.bounds
-  // (garante que nunca invadam lagoas internas, pontes ou paredes em nenhuma das 100 fases!).
+  // (garante que nunca invadam lagoas internas, pontes ou paredes em nenhuma fase!).
   const decoRng = new SeededRng(
     `deco3d:${hole.theme ?? 'meadow'}:${hole.tee.x},${hole.tee.z}->${hole.cup.pos.x},${hole.cup.pos.z}`,
   );
@@ -1880,8 +1919,9 @@ export function buildCourse(hole: Hole): CourseScene {
       color: palette.cloudColor,
       roughness: 1,
       metalness: 0,
-      transparent: true,
-      opacity: palette.isNight ? 0.45 : 0.88,
+      // Opacas de dia: entram no lote estático e não custam sobreposição.
+      transparent: palette.isNight,
+      opacity: palette.isNight ? 0.45 : 1,
     }),
     unitCyl: new THREE.CylinderGeometry(0.82, 1.18, 1, 8),
     unitCone: new THREE.ConeGeometry(1, 1, 8),
@@ -2075,6 +2115,35 @@ export function buildCourse(hole: Hole): CourseScene {
     cloud.rotation.y = decoRng.range(0, Math.PI * 2);
     group.add(cloud);
   }
+
+  // Mar de nuvens abaixo da ilha: dá noção de altura no enquadramento de jogo.
+  for (let i = 0; i < 9; i++) {
+    const cloud = buildCloud(decoShared, decoRng.range(2.2, 4));
+    const angle = (i / 9) * Math.PI * 2 + decoRng.range(-0.25, 0.25);
+    const radius = Math.max(bw, bd) * decoRng.range(0.45, 0.95) + 6;
+    cloud.scale.y = 0.55;
+    cloud.position.set(
+      bcx + Math.cos(angle) * radius,
+      decoRng.range(-24, -13),
+      bcz + Math.sin(angle) * radius,
+    );
+    cloud.rotation.y = decoRng.range(0, Math.PI * 2);
+    group.add(cloud);
+  }
+
+  const dynamic = new Set<THREE.Object3D>([
+    skyDome,
+    ...bladeGroups,
+    ...sweepers.map((s) => s.group),
+    ...movingWalls.map((m) => m.mesh),
+    ...portalDiscs,
+    ...magnetRings.map((m) => m.mesh),
+    ...windStreaks.map((w) => w.mesh),
+    ...windmillSails,
+    ...floatingPylons,
+  ]);
+  if (flagGroup) dynamic.add(flagGroup);
+  batchStaticMeshes(group, dynamic);
 
   return {
     group,

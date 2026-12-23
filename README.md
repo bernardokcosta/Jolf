@@ -12,8 +12,10 @@
 [Veyvox](https://github.com/bernardokcosta/veyvox), no espírito do Putt Party do Discord:
 um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas.
 
-- **Buracos infinitos procedurais:** cada buraco é gerado de uma seed (o servidor sorteia,
-  o cliente reconstrói o mesmo campo). Dificuldade cresce a cada buraco.
+- **40 fases feitas à mão:** de médio a difícil; a seed da partida embaralha o baralho de
+  fases (o servidor sorteia, o cliente reconstrói o mesmo campo).
+- **Leve em PCs simples:** o cenário estático é desenhado em poucas chamadas e a qualidade
+  gráfica se ajusta sozinha à máquina (ou fixe em Configurações → Gráficos).
 - **Armadilhas:** areia (freia), gelo (desliza), água (penalidade + volta), ventiladores
   que empurram a bolinha, bumpers, rampas e varredor giratório.
 - **Sincronia por simulação determinística:** o servidor valida a tacada (vez, ângulo,
@@ -93,7 +95,7 @@ PROGRESSO.md      checklist e registro de desenvolvimento
 ## Limitações conhecidas (v1)
 
 - Standalone no navegador/GitHub Pages é **solo contra bot**; multiplayer só no Veyvox.
-- Sem bots no Veyvox (`capabilities.bots: false` — no standalone você joga contra o bot local), sem mira por teclado, sem colisão entre bolinhas.
+- Sem bots no Veyvox (`capabilities.bots: false` — no standalone você joga contra o bot local), sem mira por teclado.
 - A classificação usa apenas buracos fechados por todos os jogadores.
 - O par é estimado por fórmula (comprimento + curvas), não por simulação.
 

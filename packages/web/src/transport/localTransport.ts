@@ -1,5 +1,6 @@
 import {
   chooseBotShot,
+  collidableBalls,
   generateHole,
   JolfError,
   JolfMatch,
@@ -155,16 +156,7 @@ export class LocalTransport implements JolfTransport {
       const bot = curSnap.players.find((p) => p.userId === curSnap.currentPlayerId);
       if (!bot) return;
       const hole = generateHole(curSnap.holeSeed, curSnap.holeIndex).hole;
-      const otherBalls = curSnap.players
-        .filter(
-          (q) =>
-            q.userId !== bot.userId &&
-            !q.left &&
-            q.holeStrokes > 0 &&
-            !q.holedHole &&
-            !q.pickedUpHole,
-        )
-        .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
+      const otherBalls = collidableBalls(curSnap.players, bot.userId, hole.tee);
       const shot = chooseBotShot(
         hole,
         bot.ball,

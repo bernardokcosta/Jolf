@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
+import { GRAPHICS_PREFERENCES, type GraphicsPreference } from '../three/quality';
 import type { JolfStorageBridge } from '../transport/types';
 
 export type LanguagePreference = 'auto' | SupportedLanguage;
@@ -14,6 +15,7 @@ interface PersistedPrefs {
   sfxEnabled: boolean;
   sfxVolume: number;
   ballSkin: string;
+  graphics: GraphicsPreference;
 }
 
 function parsePrefs(raw: string | null): PersistedPrefs {
@@ -24,6 +26,7 @@ function parsePrefs(raw: string | null): PersistedPrefs {
     sfxEnabled: true,
     sfxVolume: 0.8,
     ballSkin: 'classic',
+    graphics: 'auto',
   };
   if (!raw) return defaults;
   try {
@@ -48,6 +51,7 @@ function parsePrefs(raw: string | null): PersistedPrefs {
         typeof parsed.ballSkin === 'string' && parsed.ballSkin.trim().length > 0
           ? parsed.ballSkin.trim().slice(0, 96)
           : defaults.ballSkin,
+      graphics: GRAPHICS_PREFERENCES.find((g) => g === parsed.graphics) ?? defaults.graphics,
     };
   } catch {
     return defaults;
@@ -82,6 +86,7 @@ interface JolfPreferencesState extends PersistedPrefs {
   setSfxEnabled: (enabled: boolean) => void;
   setSfxVolume: (vol: number) => void;
   setBallSkin: (skin: string) => void;
+  setGraphics: (graphics: GraphicsPreference) => void;
 }
 
 const initial = loadPrefs();
@@ -96,6 +101,7 @@ export const useJolfPreferences = create<JolfPreferencesState>((set, get) => {
       sfxEnabled: s.sfxEnabled,
       sfxVolume: s.sfxVolume,
       ballSkin: s.ballSkin,
+      graphics: s.graphics,
     });
   };
   return {
@@ -136,6 +142,10 @@ export const useJolfPreferences = create<JolfPreferencesState>((set, get) => {
       set({ ballSkin: clean });
       persist();
     },
+    setGraphics: (graphics) => {
+      set({ graphics });
+      persist();
+    },
   };
 });
 
@@ -156,6 +166,17 @@ const SFX_MAX_GAIN = 0.3;
 let bgmEl: HTMLAudioElement | null = null;
 let bgmFailed = false;
 
+/** A trilha tem ~4 MB: não baixa em conexão lenta nem disputa banda com a abertura. */
+const BGM_START_DELAY_MS = 4000;
+
+function musicDownloadAllowed(): boolean {
+  if (typeof performance !== 'undefined' && performance.now() < BGM_START_DELAY_MS) return false;
+  const conn = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  }).connection;
+  return !conn?.saveData && conn?.effectiveType !== '2g' && conn?.effectiveType !== 'slow-2g';
+}
+
 export function syncBackgroundMusic(opts: {
   enabled: boolean;
   volume: number;
@@ -168,6 +189,7 @@ export function syncBackgroundMusic(opts: {
     return;
   }
   if (!bgmEl) {
+    if (!musicDownloadAllowed()) return;
     bgmEl = new Audio('./assets/audio/bgm.mp3');
     bgmEl.loop = true;
     bgmEl.preload = 'none';

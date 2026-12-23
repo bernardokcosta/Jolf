@@ -1,7 +1,7 @@
 import { BOT_ROSTER } from './bot.js';
 import { generateHole } from './generator.js';
 import type { Hole } from './hole.js';
-import { simulateShot } from './simulate.js';
+import { BALL_RADIUS, simulateShot, type OtherBallInput } from './simulate.js';
 import { JOLF_MAX_PLAYERS, JOLF_MIN_PLAYERS, type Point2 } from './types.js';
 
 /**
@@ -181,6 +181,29 @@ export function computeStandings(players: readonly JolfPlayer[]): JolfStanding[]
     });
   }
   return standings;
+}
+
+/**
+ * Bolas que participam de colisão na tacada de `shooterId`. O tee é zona segura:
+ * quem ainda não saiu dele (ou voltou para ele após cair na água) não bloqueia
+ * nem é empurrado. Servidor e bots devem usar SEMPRE esta mesma lista.
+ */
+export function collidableBalls(
+  players: readonly JolfPlayer[],
+  shooterId: string,
+  tee: Point2,
+): OtherBallInput[] {
+  return players
+    .filter(
+      (q) =>
+        q.userId !== shooterId &&
+        !q.left &&
+        q.holeStrokes > 0 &&
+        !q.holedHole &&
+        !q.pickedUpHole &&
+        Math.hypot(q.ball.x - tee.x, q.ball.z - tee.z) >= BALL_RADIUS * 2,
+    )
+    .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
 }
 
 function clonePlayer(p: JolfPlayer): JolfPlayer {
@@ -563,10 +586,7 @@ export class JolfMatch {
 
     const from: Point2 = { ...p.ball };
     const sweeperTime0 = Math.max(0, (this.deps.now() - this.holeStartedAt) / 1000);
-    // Bolas de outros jogadores já em campo (não no tee intocado) participam de colisão!
-    const otherBalls = this.activePlayers()
-      .filter((q) => q.userId !== p.userId && q.holeStrokes > 0 && !q.holedHole && !q.pickedUpHole)
-      .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
+    const otherBalls = collidableBalls([...this.players.values()], p.userId, this.holeData.tee);
     const result = simulateShot(this.holeData, from, angleRad, power, otherBalls, sweeperTime0);
     p.holeStrokes++;
     p.strokes++;

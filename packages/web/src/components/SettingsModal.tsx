@@ -1,6 +1,7 @@
 import { availableLanguages, type SupportedLanguage } from '../i18n/languages';
 import type { TranslationStrings } from '../i18n/translations';
 import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
+import { GRAPHICS_PREFERENCES, type GraphicsPreference } from '../three/quality';
 import { IconMusic, IconSettings, IconVolume, IconX } from './Icons';
 
 interface SettingsModalProps {
@@ -20,6 +21,14 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
   const setSfxEnabled = useJolfPreferences((s) => s.setSfxEnabled);
   const sfxVolume = useJolfPreferences((s) => s.sfxVolume);
   const setSfxVolume = useJolfPreferences((s) => s.setSfxVolume);
+  const graphics = useJolfPreferences((s) => s.graphics);
+  const setGraphics = useJolfPreferences((s) => s.setGraphics);
+  const graphicsLabels: Record<GraphicsPreference, string> = {
+    auto: t.gfxAuto,
+    low: t.gfxLow,
+    medium: t.gfxMedium,
+    high: t.gfxHigh,
+  };
 
   return (
     <div
@@ -63,6 +72,25 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
               {availableLanguages.map((lang) => (
                 <option key={lang.code} value={lang.code} lang={lang.code}>
                   {lang.nativeName}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Qualidade gráfica */}
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-txt-secondary">
+              {t.graphics}
+            </span>
+            <select
+              aria-label={t.graphics}
+              className="input-standard"
+              value={graphics}
+              onChange={(e) => setGraphics(e.target.value as GraphicsPreference)}
+            >
+              {GRAPHICS_PREFERENCES.map((g) => (
+                <option key={g} value={g}>
+                  {graphicsLabels[g]}
                 </option>
               ))}
             </select>

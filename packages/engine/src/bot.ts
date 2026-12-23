@@ -1,8 +1,9 @@
-import { surfaceAt, type Hole } from './hole.js';
+import { heightAt, isLedgeClimb, surfaceAt, type Hole } from './hole.js';
 import { SeededRng } from './rng.js';
 import {
   BALL_RADIUS,
   MAX_SHOT_SPEED,
+  SLOPE_GRAVITY,
   simulateShot,
   type OtherBallInput,
 } from './simulate.js';
@@ -72,6 +73,7 @@ interface NavGrid {
   minZ: number;
   dist: Float32Array;
   blocked: Uint8Array;
+  heights: Float32Array;
 }
 
 function pointSegDist(
@@ -94,6 +96,7 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
   const cols = Math.max(1, Math.floor((hole.bounds.maxX - hole.bounds.minX) / STEP));
   const rows = Math.max(1, Math.floor((hole.bounds.maxZ - hole.bounds.minZ) / STEP));
   const blocked = new Uint8Array(cols * rows);
+  const heights = new Float32Array(cols * rows);
   const dist = new Float32Array(cols * rows);
   dist.fill(Infinity);
   const midZ = (hole.bounds.minZ + hole.bounds.maxZ) / 2;
@@ -119,6 +122,7 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
       }
       if (!b && surfaceAt(hole, x, z) === 'water') b = true;
       blocked[j * cols + i] = b ? 1 : 0;
+      heights[j * cols + i] = heightAt(hole, x, z);
     }
   }
 
@@ -166,6 +170,8 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const nIdx = ny * cols + nx;
       if (blocked[nIdx]) continue;
+      // A busca anda do buraco para trás: o movimento real é vizinho -> atual.
+      if (isLedgeClimb(heights[nIdx]!, heights[cur]!, 0.25)) continue;
       if (dx !== 0 && dz !== 0) {
         if (blocked[cy * cols + nx] || blocked[ny * cols + cx]) continue;
       }
@@ -198,7 +204,7 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
     }
   }
 
-  return { cols, rows, minX: hole.bounds.minX, minZ: hole.bounds.minZ, dist, blocked };
+  return { cols, rows, minX: hole.bounds.minX, minZ: hole.bounds.minZ, dist, blocked, heights };
 }
 
 function sampleDist(grid: NavGrid, p: Point2): number {
@@ -219,11 +225,31 @@ function sampleDist(grid: NavGrid, p: Point2): number {
   return best;
 }
 
+function sampleHeight(grid: NavGrid, p: Point2): number {
+  const i = Math.max(0, Math.min(grid.cols - 1, Math.floor((p.x - grid.minX) / STEP)));
+  const j = Math.max(0, Math.min(grid.rows - 1, Math.floor((p.z - grid.minZ) / STEP)));
+  return grid.heights[j * grid.cols + i]!;
+}
+
+/** Maior subida (>= 0) no trecho reto entre a bola e o alvo. */
+function maxClimb(grid: NavGrid, from: Point2, to: Point2): number {
+  const base = sampleHeight(grid, from);
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / STEP));
+  let climb = 0;
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    const p = { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
+    climb = Math.max(climb, sampleHeight(grid, p) - base);
+  }
+  return climb;
+}
+
 function hasLineOfSight(grid: NavGrid, a: Point2, b: Point2): boolean {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const len = Math.hypot(dx, dz);
   const steps = Math.max(2, Math.ceil(len / (STEP * 0.6)));
+  let prevHeight = sampleHeight(grid, a);
   for (let s = 1; s < steps; s++) {
     const t = s / steps;
     const x = a.x + dx * t;
@@ -232,6 +258,9 @@ function hasLineOfSight(grid: NavGrid, a: Point2, b: Point2): boolean {
     const j = Math.floor((z - grid.minZ) / STEP);
     if (i < 0 || j < 0 || i >= grid.cols || j >= grid.rows) return false;
     if (grid.blocked[j * grid.cols + i]) return false;
+    const h = grid.heights[j * grid.cols + i]!;
+    if (isLedgeClimb(prevHeight, h, 0.25)) return false;
+    prevHeight = h;
   }
   return true;
 }
@@ -335,7 +364,11 @@ export function chooseBotShot(
   const distToWaypoint = Math.hypot(waypoint.x - ball.x, waypoint.z - ball.z);
   const distToCup = Math.hypot(hole.cup.pos.x - ball.x, hole.cup.pos.z - ball.z);
 
-  const idealSpeed = Math.sqrt(Math.max(1, 2 * 4 * (distToWaypoint + 1.1)));
+  // Subir um morro custa energia além do atrito; sem isto o bot morria na rampa.
+  const climb = maxClimb(grid, ball, waypoint);
+  const idealSpeed = Math.sqrt(
+    Math.max(1, 2 * 4 * (distToWaypoint + 1.1) + 2 * SLOPE_GRAVITY * climb),
+  );
   const basePower = Math.max(0.14, Math.min(0.96, idealSpeed / MAX_SHOT_SPEED));
 
   // Conjunto rico de candidatos: direto + tabelas anguladas + variação de força!

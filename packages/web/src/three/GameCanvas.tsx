@@ -14,8 +14,9 @@ import {
 import * as THREE from 'three';
 import { useEffect, useRef } from 'react';
 import { useJolfStore } from '../stores/jolfStore';
-import { playSfx } from '../stores/jolfPreferences';
+import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
+import { FrameBudget, guessInitialTier, TIER_SETTINGS, type GraphicsTier } from './quality';
 import { buildStudioEnvMap } from './studioEnv';
 import {
   buildBallHat,
@@ -45,6 +46,21 @@ const SEAT_OFFSETS: [number, number][] = [
   [0, 0.42],
 ];
 const TRAIL_MAX = 28;
+/** Gravidade visual (u/s²) da bola ao cair da borda de um morro. */
+const FALL_GRAVITY = 26;
+
+/** Nível a que o modo automático chegou; vale até recarregar a página. */
+let autoTier: GraphicsTier | null = null;
+
+function resolveTier(): GraphicsTier {
+  const pref = useJolfPreferences.getState().graphics;
+  if (pref !== 'auto') return pref;
+  if (!autoTier) {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    autoTier = guessInitialTier(nav.hardwareConcurrency, nav.deviceMemory);
+  }
+  return autoTier;
+}
 
 interface AnimState {
   shotId: number;
@@ -119,11 +135,11 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     useJolfStore.getState().setCanvasMounted(true);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    // Neutral preserva a saturação das paletas (ACES lavava grama e céu para cinza).
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 0.94;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.touchAction = 'none';
 
@@ -136,15 +152,13 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.78;
 
-    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 400);
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.5, 400);
     camera.position.set(14, 16, 16);
     camera.lookAt(0, 0, 0);
 
     const hemi = new THREE.HemisphereLight(0xd8f0ff, 0x4f7f44, 0.92);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff6e0, 1.9);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.00035;
     sun.shadow.normalBias = 0.022;
     scene.add(sun);
@@ -271,14 +285,44 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     };
-    resize();
+    let tier = resolveTier();
+    const applyClearcoat = (group: THREE.Object3D) => {
+      if (TIER_SETTINGS[tier].clearcoat) return;
+      group.traverse((obj) => {
+        const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+          if (m instanceof THREE.MeshPhysicalMaterial) m.clearcoat = 0;
+        }
+      });
+    };
+    const applyTier = (next: GraphicsTier) => {
+      tier = next;
+      const s = TIER_SETTINGS[next];
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, s.maxPixelRatio));
+      sun.castShadow = s.shadowMapSize > 0;
+      if (s.shadowMapSize > 0 && sun.shadow.mapSize.x !== s.shadowMapSize) {
+        sun.shadow.mapSize.set(s.shadowMapSize, s.shadowMapSize);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+      // Subir de nível só devolve o verniz no próximo buraco (material é por buraco).
+      if (state.course) applyClearcoat(state.course.group);
+      resize();
+    };
+    applyTier(tier);
+    const frameBudget = new FrameBudget();
+    const unsubscribeGraphics = useJolfPreferences.subscribe((s, prev) => {
+      if (s.graphics === prev.graphics) return;
+      applyTier(resolveTier());
+      frameBudget.rewarm();
+    });
     const observer = new ResizeObserver(resize);
     observer.observe(mount);
 
     const configureLighting = (course: CourseScene, hole: Hole) => {
       const p = course.palette;
       scene.background = new THREE.Color(p.skyBottom);
-      scene.environmentIntensity = p.isNight ? 0.52 : 0.8;
+      scene.environmentIntensity = p.isNight ? 0.5 : 0.55;
       hemi.color.setHex(p.hemiSky);
       hemi.groundColor.setHex(p.hemiGround);
       sun.color.setHex(p.sunColor);
@@ -301,7 +345,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       sc.near = 1;
       sc.far = 90;
       sc.updateProjectionMatrix();
-      scene.fog = new THREE.Fog(p.fog, 48, 145);
+      scene.fog = new THREE.Fog(p.fog, 80, 210);
+      applyClearcoat(course.group);
+      frameBudget.rewarm();
     };
 
     const rebuildTo = (snapNow: JolfSnapshot) => {
@@ -416,7 +462,16 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     renderer.setAnimationLoop(() => {
       if (state.disposed || document.hidden) return;
       const t = clock.getElapsedTime();
-      const dt = Math.min(0.05, Math.max(0.001, t - prevElapsed));
+      const rawDt = t - prevElapsed;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      if (
+        frameBudget.sample(rawDt * 1000) &&
+        useJolfPreferences.getState().graphics === 'auto' &&
+        tier !== 'low'
+      ) {
+        autoTier = tier === 'high' ? 'medium' : 'low';
+        applyTier(autoTier);
+      }
       prevElapsed = t;
       const nowMs = performance.now();
 
@@ -784,10 +839,19 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const px = base.x + off[0]!;
           const pz = base.z + off[1]!;
           const groundY = heightAt(course.hole, px, pz);
-          const py = groundY + BALL_RADIUS;
-
           const prevX = ball.position.x;
           const prevZ = ball.position.z;
+          // Cai da borda do morro com gravidade em vez de "teleportar" para o chão.
+          // Saltos grandes (portal, buraco novo) continuam instantâneos.
+          let py = groundY + BALL_RADIUS;
+          const fallSpeed = (ball.userData.fallSpeed as number | undefined) ?? 0;
+          if (py < ball.position.y - 0.01 && Math.hypot(px - prevX, pz - prevZ) < 1.5) {
+            const v = fallSpeed + FALL_GRAVITY * dt;
+            py = Math.max(py, ball.position.y - v * dt);
+            ball.userData.fallSpeed = v;
+          } else {
+            ball.userData.fallSpeed = 0;
+          }
           ball.position.set(px, py, pz);
           shadow.position.set(px, groundY + 0.032, pz);
           if (hat) {
@@ -1143,6 +1207,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       state.disposed = true;
       useJolfStore.getState().setCanvasMounted(false);
       observer.disconnect();
+      unsubscribeGraphics();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       renderer.domElement.removeEventListener('pointerdown', onDown);

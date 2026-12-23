@@ -151,3 +151,12 @@
 - **Limite por buraco:** `strokeLimitForPar` = par + 6, mínimo 10; vai no snapshot (`strokeLimit`) e aparece como "Tacada 7/10" na vez do jogador.
 - **Bola recolhida** (limite atingido, ou 2 tempos esgotados seguidos) fecha o buraco em limite + 3 (`PICKUP_STROKE_PENALTY`).
 - **Avisos:** `lastNotice` no snapshot; o cliente mostra depois da animação e segura o buraco antigo por `NOTICE_PAUSE_MS` antes de trocar. Bots esperam a mesma pausa (`noticePauseMs`).
+
+## Compatibilidade com o Veyvox 1.18 (2026-12-23, pedido manual do usuário)
+
+- **Recusas de regra** (`jolf_*`) voltam como resultado (`JolfRejection`), não como erro lançado: no processo isolado do 1.18 o `statusCode` se perde e o host respondia 500. Isto substitui o que o M4 e o M6 registraram sobre o handler do Fastify.
+- **Manifesto:** `apiVersion: 1`, `permissions` (sem `ranking.read`, que o plugin não usa) e `bots: true`. O validador do 1.17.25 aceita os campos novos.
+- **Contrato:** `hostTypes.ts` virou cópia literal de `gamePluginApi.ts` do 1.18.0.
+- **Cliente:** `game_crashed` sai da sala; o ranking mostra a foto (`user.avatar` do host).
+- **Desempenho:** `listRooms` não consulta mais perfis a cada segundo.
+- **Sem assinatura Ed25519:** é opcional e fixa a chave do publicador em cada servidor, sem rotação.

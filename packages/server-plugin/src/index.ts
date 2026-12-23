@@ -7,6 +7,7 @@ import {
   JOLF_MAX_PLAYERS,
   noticePauseMs,
   type JolfCommand,
+  type JolfRejection,
   type JolfSnapshot,
 } from '@jolf/engine';
 import type {
@@ -22,6 +23,10 @@ export type * from './hostTypes.js';
  * Voz/perfis/progresso/notify vêm do host; regras moram na engine.
  * Padrão espelhado do Juno: erros com message=código, comandos com
  * gameId+revision, settleRound com retry no tick.
+ *
+ * O Veyvox 1.18+ roda isto num processo próprio: argumentos e resultados são
+ * JSON, e cada chamada ao host (menos notifyChannel/log) bloqueia à espera da
+ * resposta. As permissões usadas aqui são declaradas em scripts/pack-plugin.mjs.
  */
 
 const COMMAND_TYPES = new Set([
@@ -235,7 +240,15 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     handleCommand(roomId, channelId, userId, body) {
       const match = assertRoomChannel(roomId, channelId);
       const command = parseCommand(body, host.gameId);
-      const snapshot = match.command(resolvePerson(host, channelId, userId), command);
+      let snapshot: JolfSnapshot;
+      try {
+        snapshot = match.command(resolvePerson(host, channelId, userId), command);
+      } catch (error) {
+        if (error instanceof JolfError && error.code.startsWith('jolf_')) {
+          return { rejected: error.code, status: error.statusCode } satisfies JolfRejection;
+        }
+        throw error;
+      }
       if (command.type === 'rematch') {
         settleAttempts.delete(match.roomId);
         settleGaveUp.delete(match.roomId);
@@ -248,13 +261,10 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       const roomMatches = [...matches.values()].filter(
         (m) => m.channelId === channelId && m.activeCount > 0,
       );
-      const spaceId = host.getChannelSpaceId(channelId);
-      const hostIds = [...new Set(roomMatches.map((m) => m.hostUserId))];
-      const profiles =
-        spaceId && hostIds.length > 0 ? host.getProfiles(spaceId, hostIds) : {};
+      // O host pergunta isto a cada segundo: usa o nome já resolvido no
+      // snapshot em vez de consultar perfis de novo.
       return roomMatches.map((match) => {
         const snap = match.snapshot();
-        const profile = profiles[match.hostUserId];
         return {
           roomId: match.roomId,
           gameId: host.gameId,
@@ -263,9 +273,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
           playerCount: match.activeCount,
           maxPlayers: JOLF_MAX_PLAYERS,
           hostId: match.hostUserId,
-          hostName: profile
-            ? (profile.nickname ?? profile.displayName ?? profile.username)
-            : (snap.players.find((p) => p.userId === match.hostUserId)?.name ?? null),
+          hostName: snap.players.find((p) => p.userId === match.hostUserId)?.name ?? null,
         } satisfies GameRoomSummary;
       });
     },

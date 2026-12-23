@@ -10,11 +10,10 @@ import { JOLF_MAX_PLAYERS, JOLF_MIN_PLAYERS, type Point2 } from './types.js';
  * Veyvox (voz, perfis, settleRound, notifyChannel).
  *
  * Erros: JolfError com message = código, no padrão do Juno. Códigos que são
- * ErrorCode válidos do host ('game_room_not_found', 'game_voice_required',
- * 'invalid_body', 'already_member') voltam 400 pela rota do Veyvox; os
- * demais 'jolf_*' propagam pelo handler padrão do Fastify, que usa o
- * `statusCode` do erro e devolve o código (verificado na revisão final do
- * M6). O cliente trata os dois formatos e recarrega o snapshot após erro.
+ * ErrorCode do host ('game_room_not_found', 'game_voice_required',
+ * 'invalid_body', 'already_member') podem ser lançados: a rota do Veyvox os
+ * devolve ao cliente. Os 'jolf_*' o host não conhece, então o server-plugin
+ * os devolve como resultado (JolfRejection).
  */
 
 export class JolfError extends Error {
@@ -27,6 +26,25 @@ export class JolfError extends Error {
     this.code = code;
     this.statusCode = statusCode;
   }
+}
+
+/**
+ * Recusa de regra ('jolf_*') devolvida como resultado do comando. Lançada, ela
+ * viraria HTTP 500 no Veyvox 1.18+: do processo isolado do plugin só saem
+ * `name` e `message` do erro, e o código não chega ao cliente.
+ */
+export interface JolfRejection {
+  rejected: string;
+  status: number;
+}
+
+export function isJolfRejection(value: unknown): value is JolfRejection {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Partial<JolfRejection>).rejected === 'string' &&
+    typeof (value as Partial<JolfRejection>).status === 'number'
+  );
 }
 
 /** Piso do limite de tacadas por buraco; fases longas ganham folga pelo par. */

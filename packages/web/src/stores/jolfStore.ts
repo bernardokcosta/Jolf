@@ -303,7 +303,8 @@ export const useJolfStore = create<JolfState>((set, get) => {
         } catch (e) {
           if (
             e instanceof TransportError &&
-            (e.code === 'game_room_not_found' || e.status === 404)
+            // game_crashed (Veyvox 1.18+): o processo do jogo caiu e levou a sala junto.
+            (e.code === 'game_room_not_found' || e.code === 'game_crashed' || e.status === 404)
           ) {
             transport.leaveRoom();
             return;

@@ -140,6 +140,10 @@ const sizeBytes = gzBuffer.length;
 
 const manifest = {
   schemaVersion: 1,
+  apiVersion: 1,
+  // Só o que o server-plugin chama no host; o ranking é lido pelo cliente via bridge.
+  // Pedir uma permissão nova faz a atualização esperar a aprovação de um admin.
+  permissions: ['voice.presence', 'profiles.read', 'ranking.write'],
   id: 'jolf',
   name: 'JOLF',
   version,
@@ -151,7 +155,7 @@ const manifest = {
   maxPlayers: 6,
   capabilities: {
     ranking: true,
-    bots: false,
+    bots: true,
   },
   bundle: {
     url: `https://github.com/bernardokcosta/Jolf/releases/download/v${version}/${bundleFileName}`,

@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createGamePlugin, type GameHostContext, type GameRoundSettlementInput } from './index.js';
+import {
+  createGamePlugin,
+  type GameHostContext,
+  type GamePluginPermission,
+  type GameRoundSettlementInput,
+} from './index.js';
 
 interface FakeHost {
   host: GameHostContext;
@@ -99,9 +105,9 @@ describe('JOLF server-plugin', () => {
 
     // u2 não é host: start recusado.
     const lobby = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
-    expect(() =>
+    expect(
       cmd(plugin, roomId, 'u2', { type: 'start', gameId: 'jolf', revision: lobby.revision }),
-    ).toThrow(/jolf_not_host/);
+    ).toEqual({ rejected: 'jolf_not_host', status: 403 });
 
     let snap = cmd(plugin, roomId, 'host', {
       type: 'start',
@@ -112,7 +118,7 @@ describe('JOLF server-plugin', () => {
     expect(snap.currentPlayerId).toBe('host');
 
     // Tacada fora da vez e payload inválido são recusados.
-    expect(() =>
+    expect(
       cmd(plugin, roomId, 'u2', {
         type: 'shoot',
         gameId: 'jolf',
@@ -120,7 +126,7 @@ describe('JOLF server-plugin', () => {
         angleRad: 0,
         power: 0.5,
       }),
-    ).toThrow(/jolf_not_your_turn/);
+    ).toEqual({ rejected: 'jolf_not_your_turn', status: 409 });
     expect(() =>
       cmd(plugin, roomId, 'host', {
         type: 'shoot',
@@ -164,6 +170,39 @@ describe('JOLF server-plugin', () => {
     expect(plugin.listRooms('chan-1')).toHaveLength(0);
   });
 
+  it('usa só as permissões declaradas no manifesto', () => {
+    const { permissions } = JSON.parse(
+      readFileSync(new URL('../../../manifest.json', import.meta.url), 'utf8'),
+    ) as { permissions: GamePluginPermission[] };
+    const { host, settleCalls } = fakeHost();
+    const used = new Set<GamePluginPermission>();
+    const guard =
+      <A extends unknown[], R>(permission: GamePluginPermission, call: (...args: A) => R) =>
+      (...args: A): R => {
+        used.add(permission);
+        if (!permissions.includes(permission)) throw new Error(`permissão ausente: ${permission}`);
+        return call(...args);
+      };
+    const plugin = createGamePlugin({
+      ...host,
+      isUserInVoice: guard('voice.presence', host.isUserInVoice),
+      getProfiles: guard('profiles.read', host.getProfiles),
+      progression: {
+        settleRound: guard('ranking.write', host.progression.settleRound),
+        readRanking: guard('ranking.read', host.progression.readRanking),
+      },
+    });
+    const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
+    let snap = cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
+    snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
+    snap = closeHole1(plugin, roomId, snap);
+    cmd(plugin, roomId, 'host', { type: 'finishMatch', gameId: 'jolf', revision: snap.revision });
+    plugin.tick();
+    plugin.listRooms('chan-1');
+    expect(settleCalls).toHaveLength(1);
+    expect([...used].sort()).toEqual([...permissions].sort());
+  });
+
   it('join fora do canal de voz é recusado; lotação respeitada', () => {
     const { host, voice } = fakeHost();
     const plugin = createGamePlugin(host);
@@ -178,9 +217,10 @@ describe('JOLF server-plugin', () => {
       cmd(plugin, roomId, id, { type: 'join', gameId: 'jolf' });
     }
     voice.add('u7');
-    expect(() => cmd(plugin, roomId, 'u7', { type: 'join', gameId: 'jolf' })).toThrow(
-      /jolf_room_full/,
-    );
+    expect(cmd(plugin, roomId, 'u7', { type: 'join', gameId: 'jolf' })).toEqual({
+      rejected: 'jolf_room_full',
+      status: 409,
+    });
     expect(plugin.listRooms('chan-1')[0]!.playerCount).toBe(6);
   });
 

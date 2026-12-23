@@ -1,8 +1,14 @@
 {
   "schemaVersion": 1,
+  "apiVersion": 1,
+  "permissions": [
+    "voice.presence",
+    "profiles.read",
+    "ranking.write"
+  ],
   "id": "jolf",
   "name": "JOLF",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Self-hosted 3D mini golf for 2–6 players in Veyvox voice channels: turn-based shots, endless seeded holes, fans, bumpers, ramps, sand, ice and water hazards.",
   "author": "bernardokcosta",
   "license": "AGPL-3.0-only",
@@ -11,12 +17,12 @@
   "maxPlayers": 6,
   "capabilities": {
     "ranking": true,
-    "bots": false
+    "bots": true
   },
   "bundle": {
-    "url": "https://github.com/bernardokcosta/Jolf/releases/download/v0.4.8/jolf-plugin-0.4.8.tar.gz",
-    "sha256": "0112f68ba935861ce0a2f54316f6aa3cfb7958d40da5e61837420ce9470e2e36",
-    "sizeBytes": 5096965
+    "url": "https://github.com/bernardokcosta/Jolf/releases/download/v0.4.9/jolf-plugin-0.4.9.tar.gz",
+    "sha256": "f5e85098a8653a86dbdad5efc33f50ffe2868cd641b6e5f1f3fca53d8c02b36c",
+    "sizeBytes": 5097165
   },
   "entry": {
     "server": "server.mjs",

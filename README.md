@@ -46,6 +46,9 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
    Instalar jogo**, cole a URL pública do `manifest.json`.
 4. Habilite o JOLF no Space desejado e abra uma mesa a partir de qualquer canal de voz.
 
+Compatível com o Veyvox 1.18 (processo isolado e permissões declaradas) e com o 1.17. O jogo
+pede três permissões: presença na voz, perfis dos jogadores e gravação do ranking.
+
 ## Desenvolvimento
 
 Requer Node 22/24/26 e pnpm 10 (mesmas versões do Juno/Veyvox).
@@ -97,7 +100,7 @@ PROGRESSO.md      checklist e registro de desenvolvimento
 ## Limitações conhecidas (v1)
 
 - Standalone no navegador/GitHub Pages é **solo contra bot**; multiplayer só no Veyvox.
-- Sem bots no Veyvox (`capabilities.bots: false` — no standalone você joga contra o bot local), sem mira por teclado.
+- Sem mira por teclado.
 - A classificação usa apenas buracos fechados por todos os jogadores.
 - O par é estimado por fórmula (comprimento + curvas), não por simulação.
 

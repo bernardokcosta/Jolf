@@ -1,7 +1,7 @@
 import type { JolfSnapshot } from '@jolf/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalTransport } from '../transport/localTransport';
-import type { JolfTransport } from '../transport/types';
+import { TransportError, type JolfTransport } from '../transport/types';
 import { useJolfStore } from './jolfStore';
 
 describe('jolfStore.join', () => {
@@ -98,6 +98,32 @@ describe('jolfStore.join', () => {
     await vi.waitFor(() => {
       expect(useJolfStore.getState().snapshot?.players[0]?.left).toBe(false);
     });
+    useJolfStore.getState().dispose();
+  });
+
+  it('sai da sala quando o processo do jogo caiu no host', async () => {
+    const leaveRoom = vi.fn();
+    const transport: JolfTransport = {
+      mode: 'veyvox',
+      ready: async () => {
+        throw new Error('não usado');
+      },
+      getContext: () => null,
+      readState: async () => {
+        throw new TransportError('The game stopped unexpectedly', 503, 'game_crashed');
+      },
+      sendCommand: async () => {
+        throw new Error('não usado');
+      },
+      onInvalidated: () => () => {},
+      onContextChanged: () => () => {},
+      leaveRoom,
+      minimize: vi.fn(),
+      dispose: vi.fn(),
+    };
+    useJolfStore.setState({ transport, snapshot: null, error: null });
+    await useJolfStore.getState().load();
+    expect(leaveRoom).toHaveBeenCalledTimes(1);
     useJolfStore.getState().dispose();
   });
 

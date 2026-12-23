@@ -1,8 +1,9 @@
-import type { JolfSnapshot } from '@jolf/engine';
+import { isJolfRejection, type JolfRejection, type JolfSnapshot } from '@jolf/engine';
 import {
   TransportError,
   type JolfCommandBody,
   type JolfHostContextState,
+  type JolfRankingEntry,
   type JolfRankingPage,
   type JolfStorageBridge,
   type JolfTransport,
@@ -11,7 +12,7 @@ import {
 /**
  * Bridge iframe <-> host do Veyvox, adaptada da bridge do Juno
  * (protocolVersion 1): api_request/api_response para state+command,
- * invalidação via ws do host, leave/minimize. Sem storage/ranking por ora.
+ * invalidação via ws do host, leave/minimize, storage e ranking.
  */
 
 interface HostInitMessage {
@@ -32,7 +33,18 @@ interface HostInitMessage {
   reducedMotion: boolean;
   audio: { deafened: boolean; sfxVolume: number };
   focused: boolean;
-  capabilities: { ranking: boolean; bots: boolean };
+  capabilities: { ranking?: boolean; bots?: boolean };
+}
+
+/** O ranking do host traz `user.avatar` cru: nome de arquivo enviado ou URL. */
+interface HostRankingEntry extends Omit<JolfRankingEntry, 'user'> {
+  user: { id: string; username: string; displayName: string | null; avatar: string | null };
+}
+
+function toRankingEntry(entry: HostRankingEntry): JolfRankingEntry {
+  const { avatar, ...user } = entry.user;
+  const avatarUrl = !avatar || /^(https?:\/\/|\/)/.test(avatar) ? avatar : `/api/uploads/${avatar}`;
+  return { ...entry, user: { ...user, avatarUrl } };
 }
 
 type HostMessage =
@@ -122,7 +134,10 @@ export class VeyvoxBridgeTransport implements JolfTransport {
           reducedMotion: msg.reducedMotion,
           audio: { ...msg.audio },
           focused: msg.focused,
-          capabilities: { ...msg.capabilities },
+          capabilities: {
+            ranking: msg.capabilities.ranking === true,
+            bots: msg.capabilities.bots === true,
+          },
         };
         this.resolveReady(this.context);
         this.emitContext();
@@ -246,15 +261,26 @@ export class VeyvoxBridgeTransport implements JolfTransport {
     return this.apiRequest<JolfSnapshot>('state', 'GET');
   }
 
-  sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
-    return this.apiRequest<JolfSnapshot>('command', 'POST', body);
+  async sendCommand(body: JolfCommandBody): Promise<JolfSnapshot> {
+    const result = await this.apiRequest<JolfSnapshot | JolfRejection>('command', 'POST', body);
+    if (isJolfRejection(result)) {
+      throw new TransportError(result.rejected, result.status, result.rejected);
+    }
+    return result;
   }
 
-  readRanking(limit: number, offset: number): Promise<JolfRankingPage> {
-    return this.apiRequest<JolfRankingPage>('ranking', 'GET', undefined, {
-      limit: String(limit),
-      offset: String(offset),
-    });
+  async readRanking(limit: number, offset: number): Promise<JolfRankingPage> {
+    const page = await this.apiRequest<{ entries: HostRankingEntry[]; total: number; me: HostRankingEntry }>(
+      'ranking',
+      'GET',
+      undefined,
+      { limit: String(limit), offset: String(offset) },
+    );
+    return {
+      total: page.total,
+      entries: page.entries.map(toRankingEntry),
+      me: toRankingEntry(page.me),
+    };
   }
 
   onInvalidated(listener: () => void): () => void {

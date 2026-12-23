@@ -60,7 +60,7 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
       'p2',
       { type: 'join', gameId: 'jolf' },
       {},
-    ) as { revision: number; phase: string };
+    ) as { revision: number; phase: string; strokeLimit: number };
     snap = plugin.handleCommand(
       roomId,
       'chan',
@@ -70,8 +70,9 @@ describe.skipIf(!existsSync(bundlePath))('bundle empacotado dist/server.mjs', ()
     ) as typeof snap;
     expect(snap.phase).toBe('playing');
 
-    // Fecha o buraco 1 (20 tacadas alternadas) para haver completed no settle.
-    for (let i = 0; i < 20; i++) {
+    // Fecha o buraco 1 (limite de tacadas de cada um, alternando) para haver completed no settle.
+    const shots = snap.strokeLimit * 2;
+    for (let i = 0; i < shots; i++) {
       const shooter = (snap as unknown as { currentPlayerId: string }).currentPlayerId;
       snap = plugin.handleCommand(
         roomId,

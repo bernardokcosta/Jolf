@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { JolfSnapshot } from '@jolf/engine';
+import type { JolfNoticeKind, JolfSnapshot } from '@jolf/engine';
 import { LocalTransport } from '../transport/localTransport';
 import {
   StandaloneClientTransport,
@@ -21,7 +21,9 @@ export interface RevealedShotEvent {
   id: number;
   userId: string;
   playerName: string;
-  outcome: 'holed' | 'water';
+  outcome: 'holed' | 'water' | JolfNoticeKind;
+  /** Limite de tacadas do buraco (só nos avisos de regra). */
+  strokeLimit?: number;
 }
 
 interface JolfState {
@@ -35,7 +37,7 @@ interface JolfState {
   animatingShot: boolean;
   /** True enquanto o GameCanvas está montado para conduzir animações. */
   canvasMounted: boolean;
-  /** Evento de tacada (água/embocou) revelado exatamente no impacto no 3D. */
+  /** Evento de tacada (água/embocou) ou aviso de regra, revelado no momento certo do 3D. */
   revealedShot: RevealedShotEvent | null;
   loading: boolean;
   /** True quando aberto fora do Veyvox aguardando criar/entrar em sala. */
@@ -107,7 +109,11 @@ export const useJolfStore = create<JolfState>((set, get) => {
       (state.animatingShot ||
         (next.lastShot !== null &&
           next.lastShot.id > (curDisplay.lastShot?.id ?? 0) &&
-          next.lastShot.holeIndex === curDisplay.holeIndex));
+          next.lastShot.holeIndex === curDisplay.holeIndex) ||
+        // Aviso de regra pode fechar o buraco sem tacada (tempo esgotado).
+        (!!next.lastNotice &&
+          next.lastNotice.id > (curDisplay.lastNotice?.id ?? 0) &&
+          next.lastNotice.holeIndex === curDisplay.holeIndex));
 
     if (shouldHoldForAnimation) {
       set({

@@ -5,6 +5,7 @@ import {
   JolfError,
   JolfMatch,
   JOLF_MAX_PLAYERS,
+  noticePauseMs,
   type JolfCommand,
   type JolfSnapshot,
 } from '@jolf/engine';
@@ -288,7 +289,9 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
                 const shotAnim = snap.lastShot?.animDurationMs ?? 0;
                 const holeChangedExtra =
                   snap.lastShot && snap.lastShot.holeIndex !== snap.holeIndex ? 1100 : 0;
-                const delay = Math.min(13_500, Math.max(1800, shotAnim + holeChangedExtra + 450));
+                const delay =
+                  Math.min(13_500, Math.max(1800, shotAnim + holeChangedExtra + 450)) +
+                  noticePauseMs(snap);
                 schedule = { revision: snap.revision, readyAt: now + delay };
                 botReadyAt.set(match.roomId, schedule);
               }

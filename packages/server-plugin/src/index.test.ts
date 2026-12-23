@@ -75,7 +75,8 @@ function closeHole1(
   snap: Snapshot,
 ): Snapshot {
   let cur = snap;
-  for (let i = 0; i < 20; i++) {
+  const shots = (snap as unknown as { strokeLimit: number }).strokeLimit * 2;
+  for (let i = 0; i < shots; i++) {
     const shooter = cur.currentPlayerId!;
     cur = cmd(plugin, roomId, shooter, {
       type: 'shoot',
@@ -280,9 +281,10 @@ describe('JOLF server-plugin', () => {
     snap = cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
     cmd(plugin, roomId, 'ghost-user', { type: 'leave', gameId: 'jolf' });
 
-    // Host e u2 fecham o buraco 1 (10 tacadas de pickup cada, alternando).
+    // Host e u2 fecham o buraco 1 (limite de tacadas de cada um, alternando).
     snap = plugin.getState(roomId, 'chan-1', 'host', {}) as Snapshot;
-    for (let i = 0; i < 20; i++) {
+    const shots = (snap as unknown as { strokeLimit: number }).strokeLimit * 2;
+    for (let i = 0; i < shots; i++) {
       const shooter = (snap as unknown as { currentPlayerId: string }).currentPlayerId;
       snap = cmd(plugin, roomId, shooter, {
         type: 'shoot',

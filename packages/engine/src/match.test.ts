@@ -1,11 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  JolfError,
-  JolfMatch,
-  collidableBalls,
-  computeStandings,
-  type JolfStanding,
-} from './match.js';
+import { collidableBalls, computeStandings, JolfError, JolfMatch, NOTICE_PAUSE_MS, noticePauseMs, PICKUP_STROKE_PENALTY, strokeLimitForPar, type JolfStanding } from './match.js';
 import { generateHole } from './generator.js';
 
 function setup(voice: string[] | null = null) {
@@ -123,8 +117,11 @@ describe('JolfMatch', () => {
     let snap = match.snapshot();
     snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
 
-    // 10 tacadas de potência zero por jogador (20 no total) estouram o teto dos dois.
-    for (let i = 0; i < 20; i++) {
+    // Tacadas de potência zero até estourar o limite dos dois.
+    const limit = snap.strokeLimit;
+    expect(limit).toBe(Math.max(10, snap.par + 6));
+    for (let i = 0; i < limit * 2; i++) {
+      expect(snap.holeIndex).toBe(1);
       const shooter = snap.currentPlayerId!;
       snap = match.command(
         { userId: shooter, name: shooter },
@@ -136,8 +133,22 @@ describe('JolfMatch', () => {
     for (const p of snap.players) {
       expect(p.holesCompleted).toBe(1);
       expect(p.holeStrokes).toBe(0);
-      expect(p.strokes).toBe(10);
+      expect(p.strokes).toBe(limit + PICKUP_STROKE_PENALTY);
     }
+    // O aviso diz quem estourou e o limite do buraco que fechou.
+    expect(snap.lastNotice).toMatchObject({ kind: 'strokeLimit', holeIndex: 1, strokeLimit: limit });
+    // O relógio do buraco novo já desconta a pausa do aviso; depois da 1ª tacada, não há mais pausa.
+    expect(snap.turnDeadlineAt! - snap.serverNow!).toBeGreaterThanOrEqual(30_000 + NOTICE_PAUSE_MS);
+    expect(noticePauseMs(snap)).toBe(NOTICE_PAUSE_MS);
+    snap = match.command(
+      { userId: snap.currentPlayerId!, name: 'x' },
+      { type: 'shoot', revision: snap.revision, angleRad: 0, power: 0 },
+    );
+    expect(noticePauseMs(snap)).toBe(0);
+  });
+
+  it('limite de tacadas cresce com o par, com mínimo de 10', () => {
+    expect([2, 4, 5, 6, 9].map(strokeLimitForPar)).toEqual([10, 10, 11, 12, 15]);
   });
 
   it('tick: 1º timeout aplica +1 e passa a vez sem pular fase; 2º consecutivo recolhe o jogador', () => {
@@ -156,6 +167,7 @@ describe('JolfMatch', () => {
     expect(host.strokes).toBe(1);
     expect(snap.holeIndex).toBe(1);
     expect(snap.currentPlayerId).toBe('u2');
+    expect(snap.lastNotice).toMatchObject({ userId: 'host', kind: 'timeout' });
 
     // u2 joga normalmente; volta para o host.
     snap = match.command(
@@ -170,8 +182,9 @@ describe('JolfMatch', () => {
     snap = match.snapshot();
     host = snap.players.find((p) => p.userId === 'host')!;
     expect(host.pickedUpHole).toBe(true);
-    expect(host.holeStrokes).toBe(10);
-    expect(host.strokes).toBe(10);
+    expect(host.holeStrokes).toBe(snap.strokeLimit + 3);
+    expect(host.strokes).toBe(snap.strokeLimit + 3);
+    expect(snap.lastNotice).toMatchObject({ userId: 'host', kind: 'timeoutLimit' });
     expect(snap.currentPlayerId).toBe('u2');
   });
 
@@ -264,8 +277,9 @@ describe('JolfMatch', () => {
     let snap = match.snapshot();
     snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
 
-    // Buraco 1: os dois recolhem com 10 tacadas (buraco fecha p/ todos).
-    for (let i = 0; i < 20; i++) {
+    // Buraco 1: os dois recolhem no limite (buraco fecha p/ todos).
+    const limit1 = snap.strokeLimit;
+    for (let i = 0; i < limit1 * 2; i++) {
       const shooter = snap.currentPlayerId!;
       snap = match.command(
         { userId: shooter, name: shooter },
@@ -274,9 +288,10 @@ describe('JolfMatch', () => {
     }
     expect(snap.holeIndex).toBe(2);
 
-    // Buraco 2: host recolhe com 10 tacadas (completa o buraco atual);
+    // Buraco 2: host recolhe no limite (completa o buraco atual);
     // u2 ainda está jogando o mesmo buraco.
-    for (let i = 0; i < 19; i++) {
+    const limit2 = snap.strokeLimit;
+    for (let i = 0; i < limit2 * 2 - 1; i++) {
       const shooter = snap.currentPlayerId!;
       snap = match.command(
         { userId: shooter, name: shooter },
@@ -290,11 +305,11 @@ describe('JolfMatch', () => {
     // Host encerra NA HORA: o buraco 2 dele não conta (ainda aberto p/ u2).
     snap = match.command({ userId: 'host', name: 'Host' }, { type: 'finishMatch', revision: snap.revision });
     expect(finishes).toHaveLength(1);
-    // Empate no único buraco fechado (10 tacadas cada): os dois em 1º.
+    // Empate no único buraco fechado (mesmas tacadas): os dois em 1º.
     expect(finishes[0]).toHaveLength(2);
     for (const s of finishes[0]!) {
       expect(s.place).toBe(1);
-      expect(s.score).toBe(10);
+      expect(s.score).toBe(limit1 + PICKUP_STROKE_PENALTY);
       expect(s.xp).toBe(100);
     }
   });
@@ -411,8 +426,8 @@ describe('JolfMatch', () => {
     expect(snap.totalHoles).toBe(6);
     snap = match.command({ userId: 'host', name: 'Host' }, { type: 'start', revision: snap.revision });
 
-    // Completa todos os 6 buracos (2 jogadores * 10 tacadas cada por buraco = 120 tacadas).
-    for (let i = 0; i < 120; i++) {
+    // Completa todos os 6 buracos estourando o limite dos dois jogadores em cada um.
+    for (let i = 0; i < 300; i++) {
       if (snap.phase === 'finished') break;
       const shooter = snap.currentPlayerId!;
       snap = match.command(

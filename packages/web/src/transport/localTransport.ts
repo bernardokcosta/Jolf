@@ -4,6 +4,7 @@ import {
   generateHole,
   JolfError,
   JolfMatch,
+  noticePauseMs,
   simulateShot,
   type JolfCommand,
   type JolfSnapshot,
@@ -72,7 +73,12 @@ export function parseCommandBody(body: JolfCommandBody): JolfCommand {
   }
 }
 
+/** Espera do bot: animação da última tacada + pausa do aviso de bola recolhida. */
 export function estimateLastShotAnimMs(snap: JolfSnapshot): number {
+  return shotAnimMs(snap) + noticePauseMs(snap);
+}
+
+function shotAnimMs(snap: JolfSnapshot): number {
   const shot = snap.lastShot;
   if (!shot) return 900;
   const holeChangedExtra = shot.holeIndex !== snap.holeIndex ? 1200 : 0;

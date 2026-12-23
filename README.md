@@ -30,8 +30,10 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
 2. Aguarde o anfitrião começar (mínimo de 2 jogadores).
 3. Na sua vez, **arraste** em qualquer direção (estilingue), mire pela linha pontilhada
    e **solte** para bater. Mouse e toque funcionam.
-4. Emboca em menos tacadas que os outros. Estourou as 10 tacadas do buraco — ou os 30s
-   do seu turno — a bolinha é recolhida e o próximo buraco começa automaticamente.
+4. Emboca em menos tacadas que os outros. Cada buraco tem um limite de tacadas (par + 6,
+   mínimo 10): quem chega nele sem embocar tem a bolinha recolhida e leva +3. Deixar os 30s do turno acabarem custa
+   +1 tacada; duas vezes seguidas também recolhe, com a mesma punição. O próximo buraco começa quando todos
+   embocaram ou tiveram a bolinha recolhida.
 
 ## Instalando num Veyvox
 

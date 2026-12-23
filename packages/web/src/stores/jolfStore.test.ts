@@ -46,6 +46,8 @@ describe('jolfStore.join', () => {
       totalHoles: 6,
       holeSeed: 'r1:hole:1',
       par: 3,
+      strokeLimit: 10,
+      lastNotice: null,
       currentPlayerId: 'me',
       lastShot: null,
       turnDeadlineAt: null,
@@ -124,6 +126,8 @@ describe('jolfStore.join', () => {
       totalHoles: 6,
       holeSeed: 'r1:hole:6',
       par: 3,
+      strokeLimit: 10,
+      lastNotice: null,
       currentPlayerId: 'me',
       lastShot: null,
       turnDeadlineAt: null,
@@ -177,6 +181,30 @@ describe('jolfStore.join', () => {
     useJolfStore.getState().commitDisplaySnapshot();
     expect(useJolfStore.getState().displaySnapshot?.phase).toBe('finished');
     expect(useJolfStore.getState().animatingShot).toBe(false);
+    useJolfStore.getState().dispose();
+  });
+
+  it('segura o buraco na tela quando ele fecha por tempo esgotado, sem tacada', async () => {
+    const transport = new LocalTransport();
+    await transport.sendCommand({ type: 'start', gameId: 'jolf', revision: (await transport.readState()).revision });
+    const before = await transport.readState();
+    const after: JolfSnapshot = {
+      ...before,
+      revision: before.revision + 1,
+      holeIndex: 2,
+      lastNotice: { id: 1, userId: before.players[0]!.userId, holeIndex: 1, kind: 'timeoutLimit', strokeLimit: 10 },
+    };
+    transport.readState = async () => after;
+    useJolfStore.setState({
+      transport,
+      snapshot: before,
+      displaySnapshot: before,
+      canvasMounted: true,
+      animatingShot: false,
+    });
+    await useJolfStore.getState().load();
+    expect(useJolfStore.getState().snapshot?.holeIndex).toBe(2);
+    expect(useJolfStore.getState().displaySnapshot?.holeIndex).toBe(1);
     useJolfStore.getState().dispose();
   });
 });

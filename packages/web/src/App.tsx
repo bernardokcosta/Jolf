@@ -1,4 +1,4 @@
-import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JOLF_MAX_PLAYERS } from '@jolf/engine';
+import { computeStandings, COURSES_100, generateHole, HOLES_PER_MATCH, JOLF_MAX_PLAYERS, MIN_STROKE_LIMIT, PICKUP_STROKE_PENALTY } from '@jolf/engine';
 import { useEffect, useMemo, useState } from 'react';
 import {
   IconCheck,
@@ -157,7 +157,7 @@ export function App() {
 
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
-  const [shotToast, setShotToast] = useState<string | null>(null);
+  const [shotToast, setShotToast] = useState<{ text: string; warning: boolean } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsOpen, setSkinsOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
@@ -218,15 +218,24 @@ export function App() {
       setShotToast(null);
       return;
     }
-    const label = revealedShot.outcome === 'holed' ? t.shotHoled : t.shotWater;
-    setShotToast(revealedShot.playerName ? `${revealedShot.playerName} · ${label}` : label);
+    const label = {
+      holed: t.shotHoled,
+      water: t.shotWater,
+      strokeLimit: t.noticeStrokeLimit,
+      timeout: t.noticeTimeout,
+      timeoutLimit: t.noticeTimeoutLimit,
+    }[revealedShot.outcome].replace('{n}', String(revealedShot.strokeLimit ?? ''));
+    setShotToast({
+      text: revealedShot.playerName ? `${revealedShot.playerName} · ${label}` : label,
+      warning: revealedShot.outcome !== 'holed' && revealedShot.outcome !== 'water',
+    });
     const timer = window.setTimeout(() => {
       setShotToast(null);
       clearRevealedShot();
     }, 2600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealedShot?.id]);
+  }, [revealedShot]);
 
   useEffect(() => {
     setShotToast(null);
@@ -281,6 +290,14 @@ export function App() {
   const me = context?.userId ?? null;
   const isHost = !!snapshot && me === snapshot.hostId;
   const myTurn = !animatingShot && !!snapshot && snapshot.phase === 'playing' && snapshot.currentPlayerId === me;
+  const pickedUpNow =
+    revealedShot?.outcome === 'strokeLimit' || revealedShot?.outcome === 'timeoutLimit'
+      ? revealedShot
+      : null;
+  const myHoleStrokes = snapshot?.players.find((p) => p.userId === me)?.holeStrokes ?? null;
+  const strokeLimit = snapshot?.strokeLimit ?? MIN_STROKE_LIMIT;
+  /** Tacadas que ainda restam, contando a de agora. */
+  const strokesLeft = strokeLimit - (myHoleStrokes ?? 0);
   const currentPlayerName =
     snapshot?.players.find((p) => p.userId === snapshot.currentPlayerId)?.name ?? '';
   const activePlayers = snapshot ? snapshot.players.filter((p) => !p.left) : [];
@@ -451,8 +468,13 @@ export function App() {
 
       {/* Toast de evento de tacada */}
       {shotToast && snapshot?.phase === 'playing' && (
-        <div className="glass-strong pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-full px-5 py-2 text-sm font-black text-accent-primary shadow-2xl">
-          {shotToast}
+        <div
+          role="status"
+          className={`glass-strong pointer-events-none absolute left-1/2 top-20 z-30 w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-3xl px-5 py-2 text-center text-sm font-black shadow-2xl ${
+            shotToast.warning ? 'text-amber-300' : 'text-accent-primary'
+          }`}
+        >
+          {shotToast.text}
         </div>
       )}
 
@@ -468,6 +490,12 @@ export function App() {
           <ul className="space-y-1.5">
             {snapshot.players.map((p, seat) => {
               const active = snapshot.currentPlayerId === p.userId;
+              // Durante a pausa do aviso a tela ainda é a do buraco que fechou:
+              // mostra já o placar com a punição.
+              const closing =
+                pickedUpNow?.userId === p.userId && !p.pickedUpHole
+                  ? (pickedUpNow.strokeLimit ?? strokeLimit) + PICKUP_STROKE_PENALTY
+                  : p.holeStrokes;
               return (
                 <li
                   key={p.userId}
@@ -485,11 +513,11 @@ export function App() {
                     </span>
                   )}
                   <span className="text-[11px]">
-                    {p.holedHole ? '✓' : p.pickedUpHole ? '⛳' : ''}
+                    {p.holedHole ? '✓' : p.pickedUpHole || closing !== p.holeStrokes ? '⛳' : ''}
                   </span>
                   <span className="font-mono text-[11px] font-semibold">
-                    {p.strokes}
-                    <span className="text-white/55">({p.holeStrokes})</span>
+                    {p.strokes + closing - p.holeStrokes}
+                    <span className="text-white/55">({closing})</span>
                   </span>
                 </li>
               );
@@ -525,6 +553,20 @@ export function App() {
           })()}
 
           <PowerMeter label={t.pull} />
+
+          {myTurn && myHoleStrokes !== null && (
+            <div
+              className={`rounded-full px-3.5 py-1 text-xs font-black shadow-lg ${
+                strokesLeft <= 1
+                  ? 'bg-rose-600 text-white'
+                  : strokesLeft === 2
+                    ? 'bg-amber-400 text-black'
+                    : 'glass text-white'
+              }`}
+            >
+              {t.strokeCount} {myHoleStrokes + 1}/{strokeLimit}
+            </div>
+          )}
 
           <div
             className={`rounded-full px-5 py-2 text-center text-xs font-bold shadow-xl backdrop-blur-md sm:text-sm ${

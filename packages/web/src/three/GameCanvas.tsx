@@ -5,8 +5,10 @@ import {
   generateHole,
   heightAt,
   movingWallSegment,
+  NOTICE_PAUSE_MS,
   simulateShot,
   type Hole,
+  type JolfNotice,
   type JolfShotEvent,
   type JolfSnapshot,
   type Point2,
@@ -107,6 +109,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     anim: AnimState | null;
     animQueue: JolfShotEvent[];
     handledShotId: number;
+    handledNoticeId: number;
+    /** Aviso de regra esperando a animação da tacada terminar. */
+    pendingNotice: JolfNotice | null;
     aimDirty: boolean;
     aimAngle: number | undefined;
     dragging: boolean;
@@ -257,6 +262,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       anim: null,
       animQueue: [],
       handledShotId: useJolfStore.getState().snapshot?.lastShot?.id ?? 0,
+      handledNoticeId: useJolfStore.getState().snapshot?.lastNotice?.id ?? 0,
+      pendingNotice: null,
       aimDirty: false,
       aimAngle: undefined,
       dragging: false,
@@ -377,6 +384,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       state.camZoom = 1.0;
       state.introSkipped = false;
       state.postShotHold = null;
+      state.pendingNotice = null;
       // Começa o pan suave a partir do cup voltando para o tee.
       state.camTarget.set(hole.cup.pos.x, cupY, hole.cup.pos.z);
       if (!state.camInitialized) {
@@ -496,9 +504,35 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         }
       }
 
+      if (snap?.lastNotice && snap.lastNotice.id > state.handledNoticeId) {
+        state.handledNoticeId = snap.lastNotice.id;
+        if (state.course?.holeIndex === snap.lastNotice.holeIndex) {
+          state.pendingNotice = snap.lastNotice;
+        }
+      }
+
       // 2. Expira pausa pós-tacada e reconstrói o campo só quando toda animação + pausa terminarem.
       if (state.postShotHold && nowMs >= state.postShotHold.untilMs) {
         state.postShotHold = null;
+      }
+      if (snap && state.course && state.pendingNotice && !state.anim && state.animQueue.length === 0) {
+        const notice = state.pendingNotice;
+        state.pendingNotice = null;
+        store.revealShotOutcome({
+          id: notice.id,
+          userId: notice.userId,
+          playerName: snap.players.find((p) => p.userId === notice.userId)?.name ?? '',
+          outcome: notice.kind,
+          strokeLimit: notice.strokeLimit,
+        });
+        if (notice.kind !== 'timeout') {
+          state.holedUsers.add(notice.userId);
+          // Se isto fechou o buraco, segura o campo na tela até dar tempo de ler.
+          if (state.course.key !== desiredKey || snap.phase === 'finished') {
+            const ball = state.ballCache.get(notice.userId) ?? state.course.hole.cup.pos;
+            state.postShotHold = { pos: { ...ball }, untilMs: nowMs + NOTICE_PAUSE_MS };
+          }
+        }
       }
       if (previewCourseId && previewCourseId >= 1 && previewCourseId <= COURSES_100.length) {
         const previewKey = `preview:${previewCourseId}`;
@@ -794,7 +828,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
               activeOtherUsers.has(p.userId) ||
               queuedUsers.has(p.userId);
             if (!busy) {
-              if (p.holedHole) state.holedUsers.add(p.userId);
+              if (p.holedHole || p.pickedUpHole) state.holedUsers.add(p.userId);
               state.ballCache.set(p.userId, { ...p.ball });
             }
           }

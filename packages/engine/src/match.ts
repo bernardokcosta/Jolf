@@ -29,11 +29,21 @@ export class JolfError extends Error {
   }
 }
 
-export const MAX_STROKES_PER_HOLE = 10;
+/** Piso do limite de tacadas por buraco; fases longas ganham folga pelo par. */
+export const MIN_STROKE_LIMIT = 10;
+export const STROKES_OVER_PAR = 6;
+/** Punição de quem tem a bola recolhida: o buraco fecha em limite + isto. */
+export const PICKUP_STROKE_PENALTY = 3;
+/** Pausa (ms) para ler o aviso de bola recolhida antes de trocar de buraco. */
+export const NOTICE_PAUSE_MS = 2600;
 export const HOLES_PER_MATCH = 6;
 export const TURN_TIMEOUT_MS = 30_000;
 export const WATER_STROKE_PENALTY = 1;
 export const XP_BY_PLACE: readonly number[] = [100, 70, 50, 35, 25, 15];
+
+export function strokeLimitForPar(par: number): number {
+  return Math.max(MIN_STROKE_LIMIT, par + STROKES_OVER_PAR);
+}
 
 export type JolfPhase = 'lobby' | 'playing' | 'finished';
 
@@ -80,6 +90,24 @@ export interface JolfShotEvent {
   animDurationMs?: number;
 }
 
+/**
+ * Aviso de regra aplicada a um jogador:
+ * - `strokeLimit`: atingiu o limite de tacadas, bola recolhida com punição;
+ * - `timeout`: deixou o tempo acabar, +1 tacada e passa a vez;
+ * - `timeoutLimit`: segundo tempo esgotado seguido, bola recolhida com punição.
+ */
+export type JolfNoticeKind = 'strokeLimit' | 'timeout' | 'timeoutLimit';
+
+export interface JolfNotice {
+  /** Sequência crescente por sala — o cliente usa p/ não repetir o aviso. */
+  id: number;
+  userId: string;
+  holeIndex: number;
+  kind: JolfNoticeKind;
+  /** Limite de tacadas do buraco em que aconteceu. */
+  strokeLimit: number;
+}
+
 export interface JolfStanding {
   userId: string;
   /**
@@ -107,8 +135,11 @@ export interface JolfSnapshot {
   totalHoles: number;
   holeSeed: string | null;
   par: number;
+  /** Tacadas permitidas no buraco atual (0 no lobby). */
+  strokeLimit: number;
   currentPlayerId: string | null;
   lastShot: JolfShotEvent | null;
+  lastNotice: JolfNotice | null;
   turnDeadlineAt: number | null;
   /** Timestamp (ms, relógio do servidor) em que o buraco atual começou (para sincronizar portões/varredores). */
   holeStartedAt?: number;
@@ -206,6 +237,19 @@ export function collidableBalls(
     .map((q) => ({ userId: q.userId, pos: { ...q.ball } }));
 }
 
+/**
+ * Tempo extra que os clientes passam mostrando o aviso de bola recolhida antes
+ * de trocar de buraco. Bots precisam esperar isto para a 1ª tacada do buraco
+ * novo não acontecer com o campo antigo ainda na tela.
+ */
+export function noticePauseMs(
+  snap: Pick<JolfSnapshot, 'holeIndex' | 'lastShot' | 'lastNotice'>,
+): number {
+  const notice = snap.lastNotice;
+  if (!notice || notice.kind === 'timeout' || notice.holeIndex === snap.holeIndex) return 0;
+  return snap.lastShot?.holeIndex === snap.holeIndex ? 0 : NOTICE_PAUSE_MS;
+}
+
 function clonePlayer(p: JolfPlayer): JolfPlayer {
   return { ...p, ball: { ...p.ball } };
 }
@@ -224,6 +268,8 @@ export class JolfMatch {
   private currentPlayerId: string | null = null;
   private lastShot: JolfShotEvent | null = null;
   private shotSeq = 0;
+  private lastNotice: JolfNotice | null = null;
+  private noticeSeq = 0;
   private botSeq = 0;
   private matchSeq = 1;
   private holeStartedAt = 0;
@@ -339,6 +385,7 @@ export class JolfMatch {
             : `${this.roomId}:m${this.matchSeq}:hole:${this.holeIndex}`
           : null,
       par: this.holeIndex > 0 ? this.par : 0,
+      strokeLimit: this.holeIndex > 0 ? strokeLimitForPar(this.par) : 0,
       currentPlayerId: this.currentPlayerId,
       lastShot: this.lastShot
         ? {
@@ -349,6 +396,7 @@ export class JolfMatch {
               : {}),
           }
         : null,
+      lastNotice: this.lastNotice ? { ...this.lastNotice } : null,
       turnDeadlineAt: this.turnDeadlineAt,
       holeStartedAt: this.holeStartedAt,
       serverNow: this.deps.now(),
@@ -538,8 +586,11 @@ export class JolfMatch {
     this.advanceTurn(afterUserId, extraDelayMs);
   }
 
-  /** Passa a vez ao próximo jogador ativo que ainda não terminou o buraco. */
-  private advanceTurn(fromUserId: string | null, extraDelayMs = 0): void {
+  /**
+   * Passa a vez ao próximo jogador ativo que ainda não terminou o buraco.
+   * `closingPauseMs` só conta se a vez virar troca de buraco.
+   */
+  private advanceTurn(fromUserId: string | null, extraDelayMs = 0, closingPauseMs = 0): void {
     const order = [...this.players.keys()];
     if (order.length === 0) return;
     const startIdx = fromUserId ? order.indexOf(fromUserId) : -1;
@@ -566,9 +617,36 @@ export class JolfMatch {
         this.phase = 'finished';
         this.notifyFinishIfNeeded();
       } else {
-        this.setupHole(this.holeIndex + 1, fromUserId, extraDelayMs + (extraDelayMs > 0 ? 1100 : 0));
+        this.setupHole(
+          this.holeIndex + 1,
+          fromUserId,
+          extraDelayMs + (extraDelayMs > 0 ? 1100 : 0) + closingPauseMs,
+        );
       }
     }
+  }
+
+  private notify(userId: string, kind: JolfNoticeKind): void {
+    this.lastNotice = {
+      id: ++this.noticeSeq,
+      userId,
+      holeIndex: this.holeIndex,
+      kind,
+      strokeLimit: strokeLimitForPar(this.par),
+    };
+  }
+
+  /**
+   * Recolhe a bola: o buraco conta como concluído, sempre em limite + punição
+   * (mesmo se a água na última tacada passou do limite, ou se faltavam tacadas).
+   */
+  private pickUp(p: JolfPlayer, kind: JolfNoticeKind): void {
+    const closing = strokeLimitForPar(this.par) + PICKUP_STROKE_PENALTY;
+    p.strokes += closing - p.holeStrokes;
+    p.holeStrokes = closing;
+    p.pickedUpHole = true;
+    p.holesCompleted++;
+    this.notify(p.userId, kind);
   }
 
   private shoot(person: JolfPerson, angleRad: number, power: number): JolfSnapshot {
@@ -642,12 +720,10 @@ export class JolfMatch {
       ...(animDurationMs > 0 ? { animDurationMs } : {}),
     };
 
-    if (!p.holedHole && p.holeStrokes >= MAX_STROKES_PER_HOLE) {
-      p.pickedUpHole = true;
-      p.holesCompleted++;
-    }
+    const pickedUp = !p.holedHole && p.holeStrokes >= strokeLimitForPar(this.par);
+    if (pickedUp) this.pickUp(p, 'strokeLimit');
 
-    this.advanceTurn(person.userId, animDurationMs);
+    this.advanceTurn(person.userId, animDurationMs, pickedUp ? NOTICE_PAUSE_MS : 0);
     this.bump(false);
     return this.snapshot();
   }
@@ -657,7 +733,7 @@ export class JolfMatch {
    * (aba fechada) — senão salas fantasmas vivem para sempre em buracos
    * infinitos; (2) no 1º turno estourado do jogador no buraco, aplica +1
    * tacada e passa a vez sem eliminar do buraco; no 2º consecutivo (AFK),
-   * recolhe o buraco cobrando o restante até o teto de tacadas.
+   * recolhe o buraco cobrando o limite de tacadas + punição.
    */
   tick(): void {
     if (this.pruneAbsent()) this.bump(true);
@@ -669,22 +745,16 @@ export class JolfMatch {
     if (!p || p.left || p.holedHole || p.pickedUpHole) return;
     const timeouts = (this.consecutiveTimeouts.get(p.userId) ?? 0) + 1;
     this.consecutiveTimeouts.set(p.userId, timeouts);
+    const limit = strokeLimitForPar(this.par);
     if (timeouts < 2) {
       p.holeStrokes++;
       p.strokes++;
-      if (p.holeStrokes >= MAX_STROKES_PER_HOLE) {
-        p.pickedUpHole = true;
-        p.holesCompleted++;
-      }
+      if (p.holeStrokes >= limit) this.pickUp(p, 'strokeLimit');
+      else this.notify(p.userId, 'timeout');
     } else {
-      const missing = Math.max(0, MAX_STROKES_PER_HOLE - p.holeStrokes);
-      p.holeStrokes += missing;
-      p.strokes += missing;
-      p.pickedUpHole = true;
-      p.holesCompleted++;
+      this.pickUp(p, 'timeoutLimit');
     }
-    const from = this.currentPlayerId;
-    this.advanceTurn(from);
+    this.advanceTurn(p.userId, 0, p.pickedUpHole ? NOTICE_PAUSE_MS : 0);
     this.bump(false);
   }
 
@@ -729,6 +799,7 @@ export class JolfMatch {
     this.matchSeq++;
     this.finishNotified = false;
     this.lastShot = null;
+    this.lastNotice = null;
     this.phase = 'playing';
     this.setupHole(1, null);
     this.bump(true);

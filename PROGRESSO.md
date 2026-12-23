@@ -145,3 +145,9 @@
 - **Varredor:** o contato e a zona de captura usam a mesma largura; antes a bola podia ficar presa até o limite de 30 s (fases 7, 24, 27, 40).
 - **Render:** malhas estáticas são unidas por material (`batchStatic.ts`): fase 19 de 1413 para 127 draw calls por quadro, fase 32 de 1192 para 112. Peça animada nova precisa entrar no conjunto dinâmico em `buildCourse.ts`, senão fica congelada na malha unida.
 - **Qualidade gráfica** automática/baixa/média/alta (`quality.ts`), e a música (4 MB) só baixa depois da abertura e nunca em 2G/economia de dados.
+
+## Limite de tacadas visível e punição (2026-12-22, pedido manual do usuário)
+
+- **Limite por buraco:** `strokeLimitForPar` = par + 6, mínimo 10; vai no snapshot (`strokeLimit`) e aparece como "Tacada 7/10" na vez do jogador.
+- **Bola recolhida** (limite atingido, ou 2 tempos esgotados seguidos) fecha o buraco em limite + 3 (`PICKUP_STROKE_PENALTY`).
+- **Avisos:** `lastNotice` no snapshot; o cliente mostra depois da animação e segura o buraco antigo por `NOTICE_PAUSE_MS` antes de trocar. Bots esperam a mesma pausa (`noticePauseMs`).

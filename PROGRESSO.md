@@ -160,3 +160,11 @@
 - **Cliente:** `game_crashed` sai da sala; o ranking mostra a foto (`user.avatar` do host).
 - **Desempenho:** `listRooms` não consulta mais perfis a cada segundo.
 - **Sem assinatura Ed25519:** é opcional e fixa a chave do publicador em cada servidor, sem rotação.
+
+## Toque e telas de todos os tamanhos (2026-12-23, v0.5.0, pedido manual do usuário)
+
+- **Toque:** um dedo mira, dois giram a câmera e a pinça dá zoom (`touchGesture.ts`), com botões de giro na tela. `pointercancel`, segundo dedo ou volta ao ponto inicial cancelam a mira; antes o cancelamento do sistema disparava a tacada.
+- **Layout:** HUD compacto no celular (placar em uma linha + menu), modais que rolam dentro da tela, áreas seguras e escala maior em monitor de 24".
+- **Câmera:** enquadramento por proporção da tela e visão geral que sempre cabe (`cameraFraming.ts`).
+- **Desempenho:** bots do modo standalone em Web Worker, shaders de mira/rastro compilados junto com a fase, aparelhos de toque começam no gráfico médio.
+- **Verificado só em emulação:** falta conferir fluidez e som num iPhone/Android de verdade.

@@ -15,11 +15,14 @@ import {
 } from '@jolf/engine';
 import * as THREE from 'three';
 import { useEffect, useRef } from 'react';
+import { isTouchDevice } from '../hooks/useScreen';
 import { useJolfStore } from '../stores/jolfStore';
 import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
+import { followFraming, overviewDistance } from './cameraFraming';
 import { FrameBudget, guessInitialTier, TIER_SETTINGS, type GraphicsTier } from './quality';
 import { buildStudioEnvMap } from './studioEnv';
+import { ORBIT_RAD_PER_PX, TouchGesture } from './touchGesture';
 import {
   buildBallHat,
   getBallSkinMaterial,
@@ -36,6 +39,7 @@ import {
  * - Câmera dinâmica segue a bola ativa, dá zoom suave ao mirar/chutar, acompanha
  *   a bola em movimento, faz pan inicial cup->tee e permite orbitar (botão
  *   direito ou Q/E), dar zoom (scroll) e alternar para visão geral (Tab/botão).
+ * - No toque, um dedo mira e dois dedos giram a câmera e dão zoom.
  */
 
 const SEAT_COLORS = [0xffffff, 0xff5e6c, 0x4da3ff, 0xffd84d, 0xb26bff, 0x3ddc97];
@@ -50,6 +54,14 @@ const SEAT_OFFSETS: [number, number][] = [
 const TRAIL_MAX = 28;
 /** Gravidade visual (u/s²) da bola ao cair da borda de um morro. */
 const FALL_GRAVITY = 26;
+const MIN_ZOOM = 0.6;
+const MAX_ZOOM = 1.85;
+/** Largura mínima da etiqueta de nome na tela, em px CSS. */
+const MIN_LABEL_PX = 116;
+const LABEL_WIDTH = 1.55;
+const LABEL_HEIGHT = 0.44;
+/** Arrasto (px) ignorado antes de virar mira; o dedo treme mais que o mouse. */
+const AIM_DEADZONE_PX = { mouse: 8, touch: 12 };
 
 /** Nível a que o modo automático chegou; vale até recarregar a página. */
 let autoTier: GraphicsTier | null = null;
@@ -59,7 +71,7 @@ function resolveTier(): GraphicsTier {
   if (pref !== 'auto') return pref;
   if (!autoTier) {
     const nav = navigator as Navigator & { deviceMemory?: number };
-    autoTier = guessInitialTier(nav.hardwareConcurrency, nav.deviceMemory);
+    autoTier = guessInitialTier(nav.hardwareConcurrency, nav.deviceMemory, isTouchDevice());
   }
   return autoTier;
 }
@@ -116,7 +128,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     aimAngle: number | undefined;
     dragging: boolean;
     dragStartScreen: { x: number; y: number } | null;
-    dragStartGround: Point2 | null;
+    /** Dedo/mouse dono da mira ou do giro atual; os outros são ignorados. */
+    activePointerId: number | null;
     orbiting: boolean;
     lastPointerX: number;
     keysHeld: Set<string>;
@@ -153,9 +166,17 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     scene.fog = new THREE.Fog(0xcbe8ff, 55, 145);
 
     // Lightweight procedural studio/sky environment map (0 KB download, generated once!)
-    const envRT = buildStudioEnvMap(renderer);
+    let envRT = buildStudioEnvMap(renderer);
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.78;
+    // O celular derruba o WebGL de abas em segundo plano. O three recria o resto
+    // sozinho, mas o mapa de ambiente é um render target e volta vazio.
+    const onContextRestored = () => {
+      envRT.dispose();
+      envRT = buildStudioEnvMap(renderer);
+      scene.environment = envRT.texture;
+    };
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const camera = new THREE.PerspectiveCamera(44, 1, 0.5, 400);
     camera.position.set(14, 16, 16);
@@ -268,7 +289,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       aimAngle: undefined,
       dragging: false,
       dragStartScreen: null,
-      dragStartGround: null,
+      activePointerId: null,
       orbiting: false,
       lastPointerX: 0,
       keysHeld: new Set(),
@@ -285,11 +306,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     };
     threeRef.current = state;
 
+    let framing = followFraming(1);
     const resize = () => {
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       renderer.setSize(w, h);
       camera.aspect = w / h;
+      framing = followFraming(camera.aspect);
+      camera.fov = framing.fov;
       camera.updateProjectionMatrix();
     };
     let tier = resolveTier();
@@ -305,7 +329,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const applyTier = (next: GraphicsTier) => {
       tier = next;
       const s = TIER_SETTINGS[next];
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, s.maxPixelRatio));
+      renderer.setPixelRatio(
+        Math.min(
+          window.devicePixelRatio,
+          isTouchDevice() ? s.touchMaxPixelRatio : s.maxPixelRatio,
+        ),
+      );
       sun.castShadow = s.shadowMapSize > 0;
       if (s.shadowMapSize > 0 && sun.shadow.mapSize.x !== s.shadowMapSize) {
         sun.shadow.mapSize.set(s.shadowMapSize, s.shadowMapSize);
@@ -368,6 +397,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       const built = buildCourse(hole);
       scene.add(built.group);
       configureLighting(built, hole);
+      // Inclui mira e rastro, ainda invisíveis: senão o shader deles compila (e trava)
+      // bem na primeira mira e na primeira tacada.
+      renderer.compile(scene, camera);
       const cupY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
       state.flagBaseY = cupY;
       state.course = {
@@ -485,6 +517,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
       const store = useJolfStore.getState();
       const snap = store.snapshot;
+      // A vez acabou (tempo esgotado) com o dedo ainda na tela.
+      if (state.dragging && snap?.currentPlayerId !== store.context?.userId) cancelAim();
       if (snap && snap.serverNow !== undefined && snap.revision !== state.lastSyncedRevision) {
         const rawOffset = snap.serverNow - Date.now();
         state.serverClockOffsetMs = state.serverClockSynced
@@ -841,6 +875,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
         const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
 
+        const unitsPerPx =
+          (2 * state.camPos.distanceTo(state.camTarget) * Math.tan((camera.fov * Math.PI) / 360)) /
+          (mount.clientHeight || 1);
+        const labelWidth = Math.min(4, Math.max(LABEL_WIDTH, unitsPerPx * MIN_LABEL_PX));
+        const labelHeight = (labelWidth * LABEL_HEIGHT) / LABEL_WIDTH;
+
         snap.players.forEach((player, seat) => {
           const { ball, shadow, hat, label } = ensureBall(
             state,
@@ -910,10 +950,18 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           if (label) {
             // Etiqueta discreta acima da bola; some na sua bola enquanto você mira para nunca atrapalhar!
             const isLocalAimingMe = state.dragging && player.userId === store.context?.userId;
-            label.visible = !isLocalAimingMe;
-            label.position.set(px, py + BALL_RADIUS + (hat ? 0.92 : 0.56), pz);
+            // Bolas empilhadas no tee: só o nome de quem joga, senão viram um borrão.
+            const isCurrent = player.userId === snap.currentPlayerId;
+            const stacked = !isAnimating && offsetByUser.has(player.userId);
+            label.visible = !isLocalAimingMe && (!stacked || isCurrent);
+            label.scale.set(labelWidth, labelHeight, 1);
+            label.position.set(
+              px,
+              py + BALL_RADIUS + (hat ? 0.92 : 0.56) + (labelHeight - LABEL_HEIGHT) / 2,
+              pz,
+            );
             const mat = label.material as THREE.SpriteMaterial;
-            mat.opacity = player.userId === snap.currentPlayerId ? 0.92 : 0.72;
+            mat.opacity = isCurrent ? 0.92 : 0.72;
           }
 
           const dx = px - prevX;
@@ -975,6 +1023,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         if (state.keysHeld.has('KeyE') || state.keysHeld.has('ArrowRight')) {
           state.camYaw += dt * 1.9;
         }
+        state.camYaw += store.cameraSpin * dt * 1.9;
 
         const hole = course.hole;
         const bw = hole.bounds.maxX - hole.bounds.minX;
@@ -989,8 +1038,17 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
         if (cameraMode === 'overview' || Boolean(previewCourseId)) {
           desiredTarget.set(cx, 0, cz);
-          desiredDist = (Math.max(bw, bd) * 1.48 + 7) * state.camZoom;
           desiredEl = 0.96;
+          desiredDist =
+            overviewDistance({
+              width: bw,
+              depth: bd,
+              yaw: state.camYaw,
+              elevation: desiredEl,
+              fov: framing.fov,
+              viewW: mount.clientWidth || 1,
+              viewH: mount.clientHeight || 1,
+            }) * state.camZoom;
         } else if (introAge < 1.0 && !state.introSkipped && !state.anim && !state.dragging) {
           // Pan inicial rápido do buraco de volta pro tee (mostra onde está o objetivo!)
           const k = Math.min(1, introAge / 1.0);
@@ -998,7 +1056,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           const tx = hole.cup.pos.x + (hole.tee.x - hole.cup.pos.x) * ease;
           const tz = hole.cup.pos.z + (hole.tee.z - hole.cup.pos.z) * ease;
           desiredTarget.set(tx, heightAt(hole, tx, tz), tz);
-          desiredDist = 15.5 * state.camZoom;
+          desiredDist = 15.5 * framing.distScale * state.camZoom;
           desiredEl = 0.72;
         } else {
           if (state.postShotHold && (nowMs >= state.postShotHold.untilMs || state.dragging)) {
@@ -1022,6 +1080,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             desiredDist = 14.5 * state.camZoom;
             desiredEl = 0.7;
           }
+          desiredDist *= framing.distScale;
           desiredTarget.set(tx, heightAt(hole, tx, tz), tz);
         }
 
@@ -1037,6 +1096,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         state.camPos.lerp(desiredPos, smooth);
         camera.position.copy(state.camPos);
         camera.lookAt(state.camTarget);
+        // Longe (visão geral em tela estreita), a névoa engoliria o campo.
+        if (scene.fog instanceof THREE.Fog) {
+          const extra = Math.max(0, state.camPos.distanceTo(state.camTarget) - 50);
+          scene.fog.near = 80 + extra;
+          scene.fog.far = 210 + extra;
+        }
       }
 
       // 6. Bursts de efeito (poeira, água, brilho) — mutação in-place sem alocar array por frame.
@@ -1069,21 +1134,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     });
 
     // --- Interação: mira por arrasto (botão esquerdo) + órbita (direito/fora da vez) + scroll zoom ---
-    const raycaster = new THREE.Raycaster();
-    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const ndc = new THREE.Vector2();
-    const hit = new THREE.Vector3();
-
-    const groundPoint = (e: PointerEvent): Point2 | null => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      ndc.set(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(ndc, camera);
-      if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
-      return { x: hit.x, z: hit.z };
-    };
+    const gesture = new TouchGesture();
+    const clampZoom = (zoom: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 
     const canAim = (): { ball: Point2 } | null => {
       const { snapshot: snap, context, pending } = useJolfStore.getState();
@@ -1107,63 +1159,78 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
-    const onDown = (e: PointerEvent) => {
-      // Botão direito ou botão do meio sempre orbitam a câmera.
-      if (e.button === 2 || e.button === 1) {
-        state.orbiting = true;
-        state.lastPointerX = e.clientX;
-        try {
-          renderer.domElement.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
-        return;
+    const capture = (e: PointerEvent) => {
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
       }
-      const aim = canAim();
-      if (!aim) {
-        // Fora da sua vez, arrastar com botão esquerdo também orbita a câmera!
+    };
+
+    /** Abandona a mira sem bater. */
+    function cancelAim(): void {
+      if (!state.dragging) return;
+      state.dragging = false;
+      state.activePointerId = null;
+      state.dragStartScreen = null;
+      state.preview.visible = false;
+      state.previewVisible = false;
+      aimState.current = null;
+      useJolfStore.getState().setAimPower(null);
+    }
+
+    const onDown = (e: PointerEvent) => {
+      capture(e);
+      if (e.pointerType === 'touch') {
+        gesture.down(e.pointerId, e.clientX, e.clientY);
+        if (gesture.active) {
+          // Segundo dedo: a mira vira gesto de câmera e nenhuma tacada sai.
+          cancelAim();
+          state.orbiting = false;
+          state.introSkipped = true;
+          return;
+        }
+      }
+      if (state.dragging || state.orbiting) return;
+      state.activePointerId = e.pointerId;
+      // Botão direito ou do meio sempre orbitam; fora da vez, qualquer arrasto orbita.
+      if (e.button === 2 || e.button === 1 || !canAim()) {
         state.orbiting = true;
         state.lastPointerX = e.clientX;
-        try {
-          renderer.domElement.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
         return;
       }
       state.dragging = true;
       state.introSkipped = true;
       state.postShotHold = null;
       state.dragStartScreen = { x: e.clientX, y: e.clientY };
-      if (state.course) {
-        groundPlane.constant = -heightAt(state.course.hole, aim.ball.x, aim.ball.z);
-      }
-      state.dragStartGround = groundPoint(e) ?? { ...aim.ball };
-      try {
-        renderer.domElement.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
       onMove(e);
     };
 
     const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        const delta = gesture.move(e.pointerId, e.clientX, e.clientY);
+        if (delta) {
+          state.camYaw += delta.yaw;
+          state.camZoom = clampZoom(state.camZoom * delta.zoom);
+        }
+        if (gesture.active) return;
+      }
+      if (e.pointerId !== state.activePointerId) return;
       if (state.orbiting) {
         const dx = e.clientX - state.lastPointerX;
         state.lastPointerX = e.clientX;
-        state.camYaw -= dx * 0.008;
+        state.camYaw -= dx * ORBIT_RAD_PER_PX;
         return;
       }
-      if (!state.dragging) return;
-      const aim = canAim();
-      if (!aim) return;
+      if (!state.dragging || !canAim()) return;
       const startSc = state.dragStartScreen ?? { x: e.clientX, y: e.clientY };
       const dxScreen = e.clientX - startSc.x;
       const dyScreen = e.clientY - startSc.y;
       const pxLen = Math.hypot(dxScreen, dyScreen);
 
-      // Deadzone limpa de 8px: evita disparos/tremidas quando o mouse está colado no ponto inicial.
-      if (pxLen < 8) {
+      // Zona morta: voltar ao ponto inicial zera a força, e soltar ali cancela a tacada.
+      const deadzone = e.pointerType === 'touch' ? AIM_DEADZONE_PX.touch : AIM_DEADZONE_PX.mouse;
+      if (pxLen < deadzone) {
         aimState.current = { angleRad: state.aimAngle ?? 0, power: 0 };
         state.aimDirty = true;
         useJolfStore.getState().setAimPower(0);
@@ -1174,7 +1241,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       // 100% imune ao movimento/zoom da câmera, super suave mesmo em putts curtíssimos!
       const rect = renderer.domElement.getBoundingClientRect();
       const maxPullPx = Math.max(120, Math.min(200, Math.min(rect.width, rect.height) * 0.27));
-      const power = Math.max(0.03, Math.min(1, (pxLen - 8) / (maxPullPx - 8)));
+      const power = Math.max(0.03, Math.min(1, (pxLen - deadzone) / (maxPullPx - deadzone)));
       const cosY = Math.cos(state.camYaw);
       const sinY = Math.sin(state.camYaw);
       const worldDx = -dxScreen * cosY - dyScreen * sinY;
@@ -1187,20 +1254,20 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       useJolfStore.getState().setAimPower(power);
     };
 
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        const wasGesture = gesture.active;
+        gesture.up(e.pointerId);
+        if (wasGesture) return;
+      }
+      if (e.pointerId !== state.activePointerId) return;
+      state.activePointerId = null;
       if (state.orbiting) {
         state.orbiting = false;
         return;
       }
-      if (!state.dragging) return;
-      state.dragging = false;
-      state.dragStartScreen = null;
-      state.dragStartGround = null;
-      const aim = aimState.current;
-      state.preview.visible = false;
-      state.previewVisible = false;
-      useJolfStore.getState().setAimPower(null);
-      aimState.current = null;
+      const aim = state.dragging ? aimState.current : null;
+      cancelAim();
       if (aim && aim.power >= 0.03 && canAim()) {
         void useJolfStore.getState().command({
           type: 'shoot',
@@ -1210,9 +1277,25 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       }
     };
 
+    // O sistema tomou o toque (voltar pela borda, notificação, ligação): nunca bate.
+    const onCancel = (e: PointerEvent) => {
+      gesture.up(e.pointerId);
+      if (e.pointerId !== state.activePointerId) return;
+      cancelAim();
+      state.orbiting = false;
+      state.activePointerId = null;
+    };
+    const onBlur = () => {
+      gesture.clear();
+      cancelAim();
+      state.orbiting = false;
+      state.activePointerId = null;
+      state.keysHeld.clear();
+    };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      state.camZoom = Math.max(0.6, Math.min(1.85, state.camZoom + e.deltaY * 0.0008));
+      state.camZoom = clampZoom(state.camZoom + e.deltaY * 0.0008);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1232,7 +1315,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerup', onUp);
-    renderer.domElement.addEventListener('pointercancel', onUp);
+    renderer.domElement.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1243,11 +1327,13 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       observer.disconnect();
       unsubscribeGraphics();
       renderer.setAnimationLoop(null);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerup', onUp);
-      renderer.domElement.removeEventListener('pointercancel', onUp);
+      renderer.domElement.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
       renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -1417,7 +1503,7 @@ function buildNameTagSprite(name: string, seatColor: number): THREE.Sprite | nul
       depthWrite: false,
     }),
   );
-  sprite.scale.set(1.55, 0.44, 1);
+  sprite.scale.set(LABEL_WIDTH, LABEL_HEIGHT, 1);
   return sprite;
 }
 

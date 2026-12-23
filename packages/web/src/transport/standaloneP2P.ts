@@ -1,12 +1,10 @@
 import {
-  chooseBotShot,
-  collidableBalls,
-  generateHole,
   JolfMatch,
   type JolfPerson,
   type JolfSnapshot,
 } from '@jolf/engine';
 import { Peer, type DataConnection } from 'peerjs';
+import { BotThinker } from './botThinker';
 import {
   estimateLastShotAnimMs,
   parseCommandBody,
@@ -165,6 +163,7 @@ export class StandaloneHostTransport implements JolfTransport {
   private disposed = false;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly bots = new BotThinker();
   private onLeaveCallback?: () => void;
 
   constructor(options: {
@@ -337,36 +336,28 @@ export class StandaloneHostTransport implements JolfTransport {
     const snap = this.match.snapshot();
     if (!this.isBotTurn(snap)) return;
     const delay = estimateLastShotAnimMs(snap);
-    this.botTimer = setTimeout(() => {
-      this.botTimer = null;
-      if (this.disposed) return;
-      const curSnap = this.match.snapshot();
-      if (!this.isBotTurn(curSnap) || !curSnap.holeSeed || !curSnap.currentPlayerId) return;
-      const bot = curSnap.players.find((p) => p.userId === curSnap.currentPlayerId);
-      if (!bot) return;
-      const hole = generateHole(curSnap.holeSeed, curSnap.holeIndex).hole;
-      const otherBalls = collidableBalls(curSnap.players, bot.userId, hole.tee);
-      const shot = chooseBotShot(
-        hole,
-        bot.ball,
-        `${curSnap.holeSeed}:${bot.userId}:${bot.name}:${curSnap.revision}`,
-        otherBalls,
-      );
+    // botTimer segue preenchido enquanto o bot pensa: só um pedido por vez.
+    this.botTimer = setTimeout(() => void this.playBot(), delay);
+  }
+
+  private async playBot(): Promise<void> {
+    const snap = this.match.snapshot();
+    const shot = this.isBotTurn(snap) ? await this.bots.think(snap) : null;
+    this.botTimer = null;
+    if (this.disposed) return;
+    const bot = snap.players.find((p) => p.userId === snap.currentPlayerId);
+    if (shot && bot) {
       try {
         this.match.command(
           { userId: bot.userId, name: bot.name },
-          {
-            type: 'shoot',
-            revision: curSnap.revision,
-            angleRad: shot.angleRad,
-            power: shot.power,
-          },
+          { type: 'shoot', revision: snap.revision, ...shot },
         );
       } catch {
         /* ignora corrida de revisão */
       }
-      this.scheduleBotIfNeeded();
-    }, delay);
+    }
+    // Se o próximo turno também for de um bot, agenda o próximo!
+    this.scheduleBotIfNeeded();
   }
 
   ready(): Promise<JolfHostContextState> {
@@ -421,6 +412,7 @@ export class StandaloneHostTransport implements JolfTransport {
     this.disposed = true;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.botTimer) clearTimeout(this.botTimer);
+    this.bots.dispose();
     for (const g of this.guests.values()) g.channel.close();
     this.guests.clear();
     this.hostPeerHandle?.close();

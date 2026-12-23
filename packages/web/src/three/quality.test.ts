@@ -13,6 +13,8 @@ describe('qualidade automática', () => {
     expect(guessInitialTier(4, 8)).toBe('medium');
     expect(guessInitialTier(8, 8)).toBe('high');
     expect(guessInitialTier(undefined, undefined)).toBe('high');
+    expect(guessInitialTier(8, 8, true)).toBe('medium');
+    expect(guessInitialTier(8, 2, true)).toBe('low');
   });
 
   it('não reduz a 60 fps', () => {

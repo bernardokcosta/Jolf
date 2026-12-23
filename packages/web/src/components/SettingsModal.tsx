@@ -2,7 +2,8 @@ import { availableLanguages, type SupportedLanguage } from '../i18n/languages';
 import type { TranslationStrings } from '../i18n/translations';
 import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { GRAPHICS_PREFERENCES, type GraphicsPreference } from '../three/quality';
-import { IconMusic, IconSettings, IconVolume, IconX } from './Icons';
+import { IconMusic, IconSettings, IconVolume } from './Icons';
+import { ModalFrame } from './ModalFrame';
 
 interface SettingsModalProps {
   t: TranslationStrings;
@@ -31,32 +32,14 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
-      onClick={onClose}
+    <ModalFrame
+      title={t.settings}
+      icon={<IconSettings className="h-5 w-5 shrink-0 text-accent-primary" />}
+      closeLabel={t.close}
+      onClose={onClose}
+      className="max-w-sm short:max-w-2xl"
     >
-      <div
-        role="dialog"
-        aria-label={t.settings}
-        className="glass-strong w-full max-w-sm rounded-3xl p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-lg font-black tracking-wide">
-            <IconSettings className="h-5 w-5 text-accent-primary" />
-            <span>{t.settings}</span>
-          </h2>
-          <button
-            type="button"
-            aria-label={t.close}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20"
-            onClick={onClose}
-          >
-            <IconX className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-4">
+        <div className="min-h-0 space-y-4 overflow-y-auto short:grid short:grid-cols-2 short:gap-3 short:space-y-0">
           {/* Idioma (Automático Navegador / Automático Veyvox + 25 idiomas) */}
           <label className="block">
             <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-txt-secondary">
@@ -105,9 +88,10 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
               </span>
               <button
                 type="button"
+                aria-label={t.music}
                 aria-pressed={musicEnabled}
                 onClick={() => setMusicEnabled(!musicEnabled)}
-                className={`h-6 w-11 rounded-full p-0.5 transition ${
+                className={`relative h-6 w-11 rounded-full p-0.5 transition before:absolute before:-inset-2.5 ${
                   musicEnabled ? 'bg-accent-primary' : 'bg-white/20'
                 }`}
               >
@@ -143,9 +127,10 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
               </span>
               <button
                 type="button"
+                aria-label={t.sfx}
                 aria-pressed={sfxEnabled}
                 onClick={() => setSfxEnabled(!sfxEnabled)}
-                className={`h-6 w-11 rounded-full p-0.5 transition ${
+                className={`relative h-6 w-11 rounded-full p-0.5 transition before:absolute before:-inset-2.5 ${
                   sfxEnabled ? 'bg-accent-primary' : 'bg-white/20'
                 }`}
               >
@@ -173,15 +158,6 @@ export function SettingsModal({ t, isVeyvox, onClose }: SettingsModalProps) {
             </div>
           </div>
         </div>
-
-        <button
-          type="button"
-          className="mt-5 w-full rounded-xl bg-white/15 py-2.5 text-sm font-bold transition hover:bg-white/25"
-          onClick={onClose}
-        >
-          {t.close}
-        </button>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

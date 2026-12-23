@@ -7,22 +7,29 @@ export const GRAPHICS_PREFERENCES: readonly GraphicsPreference[] = ['auto', 'low
 
 export interface TierSettings {
   maxPixelRatio: number;
+  /** Celular e tablet têm tela densa e pequena: precisam de mais pixels por ponto. */
+  touchMaxPixelRatio: number;
   /** 0 = sem mapa de sombra (a sombra de contato das bolas e paredes continua). */
   shadowMapSize: number;
   clearcoat: boolean;
 }
 
 export const TIER_SETTINGS: Record<GraphicsTier, TierSettings> = {
-  high: { maxPixelRatio: 2, shadowMapSize: 2048, clearcoat: true },
-  medium: { maxPixelRatio: 1.25, shadowMapSize: 1024, clearcoat: true },
-  low: { maxPixelRatio: 0.8, shadowMapSize: 0, clearcoat: false },
+  high: { maxPixelRatio: 2, touchMaxPixelRatio: 2, shadowMapSize: 2048, clearcoat: true },
+  medium: { maxPixelRatio: 1.25, touchMaxPixelRatio: 1.6, shadowMapSize: 1024, clearcoat: true },
+  low: { maxPixelRatio: 0.8, touchMaxPixelRatio: 1.15, shadowMapSize: 0, clearcoat: false },
 };
 
 /** Palpite inicial do modo automático; o monitor de quadros corrige depois. */
-export function guessInitialTier(cores: number | undefined, memoryGb: number | undefined): GraphicsTier {
+export function guessInitialTier(
+  cores: number | undefined,
+  memoryGb: number | undefined,
+  touch = false,
+): GraphicsTier {
   if ((memoryGb !== undefined && memoryGb <= 2) || (cores !== undefined && cores <= 2)) return 'low';
   if ((memoryGb !== undefined && memoryGb <= 4) || (cores !== undefined && cores <= 4)) return 'medium';
-  return 'high';
+  // Núcleos não dizem nada sobre a GPU de um celular, e o iOS nem informa memória.
+  return touch ? 'medium' : 'high';
 }
 
 const WARMUP_FRAMES = 90;

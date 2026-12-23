@@ -3,6 +3,14 @@ export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      screens: {
+        // Janela baixa (celular deitado).
+        short: { raw: '(max-height: 519px)' },
+        // Mesma condição de useCompactLayout.
+        compact: { raw: '(max-width: 767px), (max-height: 479px)' },
+        // Ponteiro principal é o dedo: alvos de pelo menos 44px.
+        coarse: { raw: '(pointer: coarse)' },
+      },
       colors: {
         'accent-primary': '#58cc4c',
         'surface-primary': '#0c1a0e',

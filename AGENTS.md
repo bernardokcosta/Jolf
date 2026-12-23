@@ -39,6 +39,9 @@ assets/                 — source art; the served copy lives in packages/web/pu
 - **`build:pages` overwrites `packages/web/dist`.** Before `pnpm pack:plugin`, regenerate the normal plugin build with `pnpm build`; the pack script refuses a Pages-flavored dist (absolute `/Jolf/` entry assets). CI therefore packs **before** running `build:pages`.
 - **Opaque iframe sandbox in Veyvox.** Never access host storage directly; route state/commands through `transport` (`postMessage`).
 - **Keep `manifest.json` SHA-256 synced with the GitHub Release asset.** The pack script pins the gzip OS header byte to `0x03` so the tarball SHA is identical on Windows and Linux; `release.yml` additionally fails if the tag ≠ `package.json` version or if the generated tar's SHA/size diverge from the committed `manifest.json`.
+- **Layout has two axes: size and pointer.** `useCompactLayout` (and the `compact:` Tailwind screen, keep both queries equal) picks the phone HUD; `useTouchInput` / `coarse:` picks touch controls and 44px targets. A tablet is touch but not compact. Panels must scroll inside the screen (`ModalFrame`), and small text uses rem, not px, so it scales on large monitors.
+- **`pointercancel` never shoots.** In `GameCanvas`, only `pointerup` of the aiming pointer fires; a second finger or a system gesture drops the aim.
+- **Bots in local/standalone mode think in `bot.worker.ts`,** with a same-thread fallback in `BotThinker`.
 
 ## Rules
 

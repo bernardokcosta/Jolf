@@ -64,16 +64,16 @@ export function StandaloneLobby({
     <div
       lang={effectiveLang}
       dir={dir}
-      className="relative flex h-full w-full items-center justify-center overflow-auto bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)] px-4 pb-6 pt-16 sm:p-6"
+      className="relative flex h-full w-full overflow-auto bg-[radial-gradient(ellipse_at_top,_#163d2d_0%,_#0b1d18_55%,_#06100e_100%)] px-4 pb-6 pt-20 sm:p-6 short:pt-20"
     >
       {/* Top-right language selector + skins + audio settings (padrão Juno) */}
-      <div className="absolute right-3 top-3 z-20 flex items-center gap-2 sm:right-4 sm:top-4">
+      <div className="hud-top absolute end-0 top-0 z-20 flex items-center gap-2">
         <button
           type="button"
           aria-label={t.skins}
           title={t.skins}
           onClick={onOpenSkins}
-          className="glass flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition hover:bg-white/15"
+          className="glass flex h-9 items-center gap-1.5 rounded-xl px-3 coarse:h-11 text-xs font-bold transition hover:bg-white/15"
         >
           <IconPalette className="h-4 w-4 text-accent-primary" />
           <span className="hidden sm:inline">{t.skins}</span>
@@ -82,7 +82,7 @@ export function StandaloneLobby({
           type="button"
           aria-label={t.settings}
           onClick={onOpenSettings}
-          className="glass flex h-9 w-9 items-center justify-center rounded-xl text-white/90 transition hover:bg-white/15"
+          className="glass flex h-9 w-9 items-center coarse:h-11 coarse:w-11 justify-center rounded-xl text-white/90 transition hover:bg-white/15"
         >
           <IconSettings className="h-4 w-4" />
         </button>
@@ -103,8 +103,8 @@ export function StandaloneLobby({
         </div>
       </div>
 
-      <div className="glass relative z-10 w-full max-w-md rounded-3xl p-5 shadow-2xl sm:p-7">
-        <div className="mb-6 flex flex-col items-center text-center">
+      <div className="glass relative z-10 m-auto w-full max-w-md rounded-3xl p-5 shadow-2xl sm:p-7 short:p-4">
+        <div className="mb-6 flex flex-col items-center text-center short:mb-3">
           <div className="flex items-center gap-2.5">
             <img src="./icon.png" alt="" className="h-11 w-11 rounded-2xl shadow-lg" />
             <h1 className="text-3xl font-black tracking-wide">JOLF</h1>
@@ -137,6 +137,8 @@ export function StandaloneLobby({
             <input
               type="text"
               maxLength={24}
+              autoComplete="off"
+              enterKeyHint="done"
               value={name}
               placeholder={t.nicknamePlaceholder}
               onChange={(e) => saveName(e.target.value)}
@@ -173,10 +175,15 @@ export function StandaloneLobby({
             <input
               type="text"
               maxLength={8}
+              autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               value={roomCode}
               onChange={(e) => setRoomCode(normalizeRoomCode(e.target.value))}
               placeholder={t.codePlaceholder}
-              className="input-standard min-h-[46px] flex-1 text-center font-mono uppercase tracking-widest placeholder:text-white/35"
+              className="input-standard min-h-[46px] min-w-0 flex-1 text-center font-mono uppercase tracking-widest placeholder:text-white/35"
             />
             <button
               type="submit"

@@ -29,7 +29,10 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
 1. Entre num canal de voz do Veyvox e abra o JOLF (ícone de jogos).
 2. Aguarde o anfitrião começar (mínimo de 2 jogadores).
 3. Na sua vez, **arraste** em qualquer direção (estilingue), mire pela linha pontilhada
-   e **solte** para bater. Mouse e toque funcionam.
+   e **solte** para bater. Voltar ao ponto inicial antes de soltar cancela.
+   - **Celular e tablet:** um dedo mira; dois dedos giram a câmera (ou segure os botões ⟲ ⟳)
+     e a pinça dá zoom. Encostar o segundo dedo cancela a mira. Funciona em pé e deitado.
+   - **Computador:** botão direito ou Q/E giram a câmera, scroll dá zoom e Tab mostra a fase toda.
 4. Emboca em menos tacadas que os outros. Cada buraco tem um limite de tacadas (par + 6,
    mínimo 10): quem chega nele sem embocar tem a bolinha recolhida e leva +3. Deixar os 30s do turno acabarem custa
    +1 tacada; duas vezes seguidas também recolhe, com a mesma punição. O próximo buraco começa quando todos

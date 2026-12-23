@@ -108,6 +108,23 @@ export function IconShuffle(props: IconProps) {
   );
 }
 
+export function IconMenu(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </svg>
+  );
+}
+
+export function IconRotate(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
+  );
+}
+
 export function IconX(props: IconProps) {
   return (
     <svg {...base} {...props}>
@@ -173,7 +190,7 @@ export function RankBadge({ rank }: { rank: number | null }) {
     );
   }
   return (
-    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-[11px] font-bold text-white/65">
+    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-[0.6875rem] font-bold text-white/65">
       {rank ?? '—'}
     </span>
   );

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { TranslationStrings } from '../i18n/translations';
 import { useJolfStore } from '../stores/jolfStore';
 import type { JolfRankingPage } from '../transport/types';
-import { IconTrophy, IconX, RankBadge } from './Icons';
+import { IconTrophy, RankBadge } from './Icons';
+import { ModalFrame } from './ModalFrame';
 
 interface RankingModalProps {
   t: TranslationStrings;
@@ -38,37 +39,19 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
   }, [transport]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
-      onClick={onClose}
+    <ModalFrame
+      title={t.ranking}
+      icon={<IconTrophy className="h-5 w-5 shrink-0 text-amber-300" />}
+      closeLabel={t.close}
+      onClose={onClose}
+      className="max-w-md"
     >
-      <div
-        role="dialog"
-        aria-label={t.ranking}
-        className="glass-strong w-full max-w-md rounded-3xl p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-lg font-black tracking-wide">
-            <IconTrophy className="h-5 w-5 text-amber-300" />
-            <span>{t.ranking}</span>
-          </h2>
-          <button
-            type="button"
-            aria-label={t.close}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20"
-            onClick={onClose}
-          >
-            <IconX className="h-4 w-4" />
-          </button>
-        </div>
-
         {loading ? (
           <p className="py-8 text-center text-sm text-txt-secondary">{t.loading}</p>
         ) : !page || page.entries.length === 0 ? (
           <p className="py-8 text-center text-sm text-txt-secondary">{t.rankingEmpty}</p>
         ) : (
-          <ul className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+          <ul className="max-h-96 min-h-0 space-y-1.5 overflow-y-auto pr-1">
             {page.entries.map((entry, idx) => {
               const rank = entry.rank ?? idx + 1;
               const uid = entry.user?.id ?? entry.userId ?? String(idx);
@@ -103,7 +86,7 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
                   )}
                   <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
                   {typeof entry.wins === 'number' && entry.wins > 0 && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300/90">
+                    <span className="inline-flex items-center gap-1 text-[0.6875rem] font-semibold text-amber-300/90">
                       <IconTrophy className="h-3 w-3" />
                       <span>{entry.wins}</span>
                     </span>
@@ -116,15 +99,6 @@ export function RankingModal({ t, onClose }: RankingModalProps) {
             })}
           </ul>
         )}
-
-        <button
-          type="button"
-          className="mt-4 w-full rounded-xl bg-white/15 py-2.5 text-sm font-bold transition hover:bg-white/25"
-          onClick={onClose}
-        >
-          {t.close}
-        </button>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

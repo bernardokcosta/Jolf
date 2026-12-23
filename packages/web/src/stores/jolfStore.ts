@@ -49,6 +49,8 @@ interface JolfState {
   /** Potência atual da mira (0..1) ou null quando não está mirando. */
   aimPower: number | null;
   cameraMode: CameraMode;
+  /** Giro contínuo pelos botões de toque: -1 esquerda, 1 direita, 0 parado. */
+  cameraSpin: -1 | 0 | 1;
   init: () => Promise<void>;
   createStandaloneRoom: (playerName: string) => Promise<void>;
   joinStandaloneRoom: (playerName: string, roomCode: string) => Promise<void>;
@@ -65,6 +67,7 @@ interface JolfState {
   }) => Promise<void>;
   setAimPower: (power: number | null) => void;
   toggleCameraMode: () => void;
+  setCameraSpin: (spin: -1 | 0 | 1) => void;
   setCanvasMounted: (mounted: boolean) => void;
   revealShotOutcome: (event: RevealedShotEvent) => void;
   clearRevealedShot: () => void;
@@ -200,6 +203,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
     pending: false,
     aimPower: null,
     cameraMode: 'follow',
+    cameraSpin: 0,
 
     init: async () => {
       if (get().transport || get().standaloneMenu) return;
@@ -362,6 +366,8 @@ export const useJolfStore = create<JolfState>((set, get) => {
 
     toggleCameraMode: () =>
       set((s) => ({ cameraMode: s.cameraMode === 'follow' ? 'overview' : 'follow' })),
+
+    setCameraSpin: (cameraSpin) => set({ cameraSpin }),
 
     setCanvasMounted: (mounted) =>
       set((s) =>

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
 import { GRAPHICS_PREFERENCES, type GraphicsPreference } from '../three/quality';
 import type { JolfStorageBridge } from '../transport/types';
+import { createAudio, resumeAudioContext, setAudioVolume } from './audioOutput';
 
 export type LanguagePreference = 'auto' | SupportedLanguage;
 
@@ -183,14 +184,16 @@ export function syncBackgroundMusic(opts: {
   deafened?: boolean;
 }): void {
   if (typeof Audio === 'undefined' || bgmFailed) return;
-  const shouldPlay = opts.enabled && !opts.deafened && opts.volume > 0.001;
+  // No celular a trilha continuaria tocando com a tela bloqueada ou em outro app.
+  const shouldPlay =
+    opts.enabled && !opts.deafened && opts.volume > 0.001 && !document.hidden;
   if (!shouldPlay) {
     bgmEl?.pause();
     return;
   }
   if (!bgmEl) {
     if (!musicDownloadAllowed()) return;
-    bgmEl = new Audio('./assets/audio/bgm.mp3');
+    bgmEl = createAudio('./assets/audio/bgm.mp3');
     bgmEl.loop = true;
     bgmEl.preload = 'none';
     bgmEl.addEventListener('error', () => {
@@ -198,7 +201,8 @@ export function syncBackgroundMusic(opts: {
       bgmEl?.pause();
     });
   }
-  bgmEl.volume = Math.max(0, Math.min(1, opts.volume)) * BGM_MAX_GAIN;
+  setAudioVolume(bgmEl, Math.max(0, Math.min(1, opts.volume)) * BGM_MAX_GAIN);
+  resumeAudioContext();
   if (bgmEl.paused) {
     try {
       const p = bgmEl.play() as Promise<void> | undefined;
@@ -218,8 +222,50 @@ const SFX_PATHS = {
   hole: './assets/audio/hole.wav',
 } as const;
 
+type SfxKind = keyof typeof SFX_PATHS;
+const sfxEls = new Map<SfxKind, HTMLAudioElement>();
+
+function sfxElement(kind: SfxKind): HTMLAudioElement {
+  let el = sfxEls.get(kind);
+  if (!el) {
+    el = createAudio(SFX_PATHS[kind]);
+    el.preload = 'auto';
+    sfxEls.set(kind, el);
+  }
+  return el;
+}
+
+/**
+ * O iPhone só deixa tocar fora de um gesto (a tacada soa quando a animação começa)
+ * elementos que já tocaram dentro de um. Chamar no primeiro toque.
+ */
+export function unlockSfx(): void {
+  if (typeof Audio === 'undefined') return;
+  for (const kind of Object.keys(SFX_PATHS) as SfxKind[]) {
+    const el = sfxElement(kind);
+    if (!el.paused) continue;
+    el.muted = true;
+    try {
+      const p = el.play() as Promise<void> | undefined;
+      void p
+        ?.then(() => {
+          // Se um efeito de verdade começou no meio tempo, playSfx já tirou o mudo.
+          if (!el.muted) return;
+          el.pause();
+          el.currentTime = 0;
+        })
+        .catch(() => {})
+        .finally(() => {
+          el.muted = false;
+        });
+    } catch {
+      /* jsdom / ambiente sem suporte a áudio */
+    }
+  }
+}
+
 export function playSfx(
-  kind: keyof typeof SFX_PATHS,
+  kind: SfxKind,
   hostAudio?: { deafened: boolean; sfxVolume: number } | null,
 ): void {
   if (typeof Audio === 'undefined') return;
@@ -228,8 +274,11 @@ export function playSfx(
   const vol = Math.max(0, Math.min(1, prefs.sfxVolume * (hostAudio?.sfxVolume ?? 1))) * SFX_MAX_GAIN;
   if (vol <= 0.001) return;
   try {
-    const el = new Audio(SFX_PATHS[kind]);
-    el.volume = vol;
+    const el = sfxElement(kind);
+    setAudioVolume(el, vol);
+    resumeAudioContext();
+    el.muted = false;
+    el.currentTime = 0;
     const p = el.play() as Promise<void> | undefined;
     if (p && typeof p.catch === 'function') void p.catch(() => {});
   } catch {

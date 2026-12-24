@@ -40,6 +40,8 @@ assets/                 — source art; the served copy lives in packages/web/pu
 - **Opaque iframe sandbox in Veyvox.** Never access host storage directly; route state/commands through `transport` (`postMessage`).
 - **Keep `manifest.json` SHA-256 synced with the GitHub Release asset.** The pack script pins the gzip OS header byte to `0x03` so the tarball SHA is identical on Windows and Linux; `release.yml` additionally fails if the tag ≠ `package.json` version or if the generated tar's SHA/size diverge from the committed `manifest.json`.
 - **Layout has two axes: size and pointer.** `useCompactLayout` (and the `compact:` Tailwind screen, keep both queries equal) picks the phone HUD; `useTouchInput` / `coarse:` picks touch controls and 44px targets. A tablet is touch but not compact. Panels must scroll inside the screen (`ModalFrame`), and small text uses rem, not px, so it scales on large monitors.
+- **Collision size = drawn size.** `WALL_HALF_WIDTH`, `GATE_HALF_WIDTH`, `SWEEPER_*` in `simulate.ts` are shared with the renderer; change the shape in one place only. Fixed pieces go through `collideStatic` (deepest contact first), never a per-wall loop, or wall seams deflect the ball again.
+- **Hats are cosmetic but must not cross pieces.** `hatClearance.ts` folds the brim in the vertex shader; a new solid obstacle needs an entry in `collectHatPlanes`.
 - **`pointercancel` never shoots.** In `GameCanvas`, only `pointerup` of the aiming pointer fires; a second finger or a system gesture drops the aim.
 - **Bots in local/standalone mode think in `bot.worker.ts`,** with a same-thread fallback in `BotThinker`.
 

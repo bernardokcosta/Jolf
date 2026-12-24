@@ -5,6 +5,7 @@ import {
   MAX_SHOT_SPEED,
   SLOPE_GRAVITY,
   simulateShot,
+  WALL_HALF_WIDTH,
   type OtherBallInput,
 } from './simulate.js';
 import type { Point2 } from './types.js';
@@ -107,7 +108,7 @@ function buildNavGrid(hole: Hole, lateralBias: number): NavGrid {
       const z = hole.bounds.minZ + (j + 0.5) * STEP;
       let b = false;
       for (const wall of hole.walls) {
-        if (pointSegDist(x, z, wall.a.x, wall.a.z, wall.b.x, wall.b.z) < BALL_RADIUS + 0.14) {
+        if (pointSegDist(x, z, wall.a.x, wall.a.z, wall.b.x, wall.b.z) < BALL_RADIUS + WALL_HALF_WIDTH) {
           b = true;
           break;
         }

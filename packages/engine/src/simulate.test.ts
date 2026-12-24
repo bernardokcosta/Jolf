@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { heightAt, type Hole } from './hole.js';
-import { simulateShot } from './simulate.js';
+import { buildBlueprintHole, COURSES_100 } from './courses.js';
+import { BALL_RADIUS, movingWallSegment, simulateShot, WALL_HALF_WIDTH } from './simulate.js';
+import type { Point2 } from './types.js';
 
 function baseHole(overrides: Partial<Hole> = {}): Hole {
   return {
@@ -175,7 +177,7 @@ describe('simulateShot', () => {
     const r = simulateShot(hole, { x: 10, z: 6 }, -Math.PI / 2, 0.3);
     expect(r.outcome).toBe('rest');
     expect(r.steps).toBeLessThan(3600);
-    expect(r.endPos.z).toBeCloseTo(2.22, 1);
+    expect(r.endPos.z).toBeCloseTo(2 + BALL_RADIUS + WALL_HALF_WIDTH, 2);
   });
 
   it('vale em V: oscilação amortecida assenta no fundo', () => {
@@ -387,5 +389,117 @@ describe('simulateShot', () => {
       ]);
       expect(r.otherBalls?.b?.endPos.x).toBeLessThan(9.5);
     });
+  });
+
+  describe('contato com peças fixas', () => {
+    const TOUCH = BALL_RADIUS + WALL_HALF_WIDTH;
+    const segDist = (p: Point2, a: Point2, b: Point2): number => {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+      return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
+    };
+
+    it('a bola nunca entra na espessura desenhada da parede, em nenhuma fase', () => {
+      for (const bp of COURSES_100) {
+        const { hole } = buildBlueprintHole(bp);
+        for (let i = 0; i < 12; i++) {
+          const r = simulateShot(hole, hole.tee, (i * Math.PI) / 6 + 0.1, 0.4 + (i % 3) * 0.3, undefined, i);
+          for (const p of r.trajectory) {
+            for (const w of hole.walls) {
+              const d = segDist(p, w.a, w.b);
+              if (d < TOUCH - 1e-6) expect.fail(`fase ${bp.id}: ${(TOUCH - d).toFixed(3)} dentro da parede`);
+            }
+          }
+        }
+      }
+    });
+
+    it('a emenda de paredes alinhadas não desvia a bola', () => {
+      const one = baseHole({ walls: [{ a: { x: 0, z: 2 }, b: { x: 20, z: 2 } }] });
+      const left = { a: { x: 0, z: 2 }, b: { x: 10, z: 2 } };
+      const right = { a: { x: 10, z: 2 }, b: { x: 20, z: 2 } };
+      for (const walls of [[left, right], [right, left]]) {
+        for (let i = 0; i <= 80; i++) {
+          for (const angle of [-0.6, -1, -Math.PI / 2, -2.2]) {
+            const start = { x: 9 + i * 0.025 - Math.cos(angle) * 3, z: 2.4 - Math.sin(angle) * 3 };
+            const a = simulateShot(one, start, angle, 0.8).endPos;
+            const b = simulateShot(baseHole({ walls }), start, angle, 0.8).endPos;
+            expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(1e-6);
+          }
+        }
+      }
+    });
+
+    it('batida centrada na ponta de uma parede volta na mesma linha', () => {
+      const hole = baseHole({ walls: [{ a: { x: 10, z: 6 }, b: { x: 16, z: 6 } }] });
+      for (let i = 0; i < 20; i++) {
+        const r = simulateShot(hole, { x: 5 + i * 0.013, z: 6 }, 0, 0.8);
+        expect(Math.max(...r.trajectory.map((p) => p.x))).toBeLessThanOrEqual(10 - TOUCH + 1e-9);
+        expect(r.endPos.z).toBeCloseTo(6, 6);
+      }
+    });
+
+    it('quina côncava devolve a bola sem prendê-la nem deixá-la sair', () => {
+      const hole = baseHole({
+        walls: [
+          { a: { x: 10, z: 0 }, b: { x: 10, z: 10 } },
+          { a: { x: 0, z: 10 }, b: { x: 10, z: 10 } },
+        ],
+      });
+      for (let i = 0; i < 20; i++) {
+        const r = simulateShot(hole, { x: 6, z: 6 + i * 0.01 }, Math.PI / 4, 1);
+        for (const p of r.trajectory) {
+          expect(p.x).toBeLessThanOrEqual(10 - TOUCH + 1e-6);
+          expect(p.z).toBeLessThanOrEqual(10 - TOUCH + 1e-6);
+        }
+        expect(r.endPos.x).toBeLessThan(8);
+      }
+    });
+  });
+
+  it('bola que já parou nesta tacada continua sólida para as outras', () => {
+    // 'perto' é empurrada e para; 'longe' quica na parede e volta por cima dela.
+    const hole = baseHole({ walls: [{ a: { x: 12, z: 0 }, b: { x: 12, z: 12 } }] });
+    for (let i = 0; i < 60; i++) {
+      const r = simulateShot(hole, { x: 2, z: 6 }, 0, 0.5 + i * 0.008, [
+        { userId: 'perto', pos: { x: 6, z: 6 } },
+        { userId: 'longe', pos: { x: 9, z: 6 } },
+      ]);
+      const all = [r.trajectory, ...Object.values(r.otherBalls ?? {}).map((o) => o.trajectory)];
+      for (let k = 0; k < r.trajectory.length - 1; k++) {
+        for (let a = 0; a < all.length; a++) {
+          for (let b = a + 1; b < all.length; b++) {
+            const p = all[a]![k];
+            const q = all[b]![k];
+            if (p && q) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeGreaterThan(BALL_RADIUS * 2 - 0.03);
+          }
+        }
+      }
+    }
+  });
+
+  it('a bola nunca para no caminho de um portão em movimento', () => {
+    const gate = {
+      center: { x: 8, z: 6 },
+      halfLength: 0.84,
+      angle: Math.PI / 2,
+      axis: { x: 0, z: 1.8 },
+      speed: 1.35,
+      phase: 0,
+    };
+    const hole = baseHole({ movingWalls: [gate] });
+    let rests = 0;
+    for (let i = 0; i < 80; i++) {
+      const r = simulateShot(hole, { x: 3, z: 4 + (i % 8) * 0.5 }, 0, 0.38 + (i % 10) * 0.01, undefined, i * 0.37);
+      if (r.outcome !== 'rest') continue;
+      rests++;
+      for (let t = 0; t < 5; t += 0.02) {
+        const seg = movingWallSegment(gate, t);
+        const z = Math.max(seg.a.z, Math.min(seg.b.z, r.endPos.z));
+        expect(Math.hypot(r.endPos.x - seg.a.x, r.endPos.z - z)).toBeGreaterThan(BALL_RADIUS + 0.16 - 0.01);
+      }
+    }
+    expect(rests).toBeGreaterThan(60);
   });
 });

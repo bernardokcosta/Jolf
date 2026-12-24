@@ -20,6 +20,7 @@ import { useJolfStore } from '../stores/jolfStore';
 import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
 import { followFraming, overviewDistance } from './cameraFraming';
+import { attachHatClearance, updateHatClearance, type HatClearance, type HatNeighbor } from './hatClearance';
 import { FrameBudget, guessInitialTier, TIER_SETTINGS, type GraphicsTier } from './quality';
 import { buildStudioEnvMap } from './studioEnv';
 import { ORBIT_RAD_PER_PX, TouchGesture } from './touchGesture';
@@ -982,6 +983,29 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           }
         });
 
+        // Com todas as bolas no lugar, dobra as abas que atravessariam paredes,
+        // obstáculos ou o chapéu vizinho.
+        for (const [uid, hat] of state.ballHats) {
+          if (!hat.visible) continue;
+          const neighbors: HatNeighbor[] = [];
+          for (const [otherId, other] of state.ballHats) {
+            if (otherId === uid || !other.visible) continue;
+            neighbors.push({
+              x: other.position.x,
+              z: other.position.z,
+              bottomY: other.position.y - BALL_RADIUS * 1.88,
+            });
+          }
+          updateHatClearance(
+            hat.userData.clearance as HatClearance,
+            hat,
+            course.hole,
+            hat.position.y - BALL_RADIUS * 1.88,
+            state.sweeperClock,
+            neighbors,
+          );
+        }
+
         // Anel pulsante ao redor da bola quando é a vez do jogador local
         const me = snap.players.find((p) => p.userId === store.context?.userId);
         const isMyTurn =
@@ -1362,6 +1386,7 @@ function disposeGroup(group: THREE.Object3D): void {
       mats.add(mat);
     }
   });
+  (group.userData.clearance as HatClearance | undefined)?.depthMaterial.dispose();
   for (const g of geos) g.dispose();
   for (const m of mats) m.dispose();
 }
@@ -1571,6 +1596,7 @@ function ensureBall(
       hat = buildBallHat(cos.hat, accentHex);
       if (hat) {
         hat.userData.hatKey = hatKey;
+        hat.userData.clearance = attachHatClearance(hat);
         state.scene.add(hat);
         state.ballHats.set(userId, hat);
       }

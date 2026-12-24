@@ -34,8 +34,16 @@ export const MAX_SHOT_SPEED = 15;
 export const SPEED_CAP = 48;
 export const DEFAULT_WALL_RESTITUTION = 0.72;
 export const SWEEPER_RESTITUTION = 0.85;
+/**
+ * Meias larguras do que é DESENHADO: a colisão usa a mesma medida, senão a bola
+ * (e o chapéu) entra na peça. O renderer importa estas constantes.
+ */
+export const WALL_HALF_WIDTH = 0.14;
+export const GATE_HALF_WIDTH = 0.16;
 /** Meia largura do braço do varredor (contato e zona em que a bola não pode repousar). */
-const SWEEPER_ARM_HALF_WIDTH = 0.14;
+export const SWEEPER_ARM_HALF_WIDTH = 0.14;
+/** Raio de contato do cubo central do varredor (poste + base). */
+export const SWEEPER_HUB_RADIUS = 0.3;
 export const BALL_RESTITUTION = 0.88;
 /** Gravidade efetiva sobre slopes: aceleração = -SLOPE_GRAVITY * gradiente. */
 export const SLOPE_GRAVITY = 12;
@@ -45,6 +53,12 @@ export const MAX_STEPS = 30 * 120;
 /** Repouso por assentamento: janela de passos e deslocamento máximo nela. */
 const SETTLE_WINDOW_STEPS = 120;
 const SETTLE_RANGE = 0.08;
+/** Bola presa no alcance de um obstáculo móvel sem sair do lugar por 8 s: aceita o repouso. */
+const HAZARD_WAIT_STEPS = 8 * 120;
+/** Contatos fixos resolvidos por subpasso (quina côncava usa 2 ou 3). */
+const MAX_CONTACT_ITERATIONS = 8;
+/** Aproximação mínima (u/s) para acordar uma bola que já parou nesta tacada. */
+const WAKE_SPEED = 0.35;
 /** Subpassos: nenhum deslocamento de colisão passa de BALL_RADIUS/2. */
 const MAX_SUBSTEPS = 16;
 
@@ -99,84 +113,163 @@ function closestPointOnSegment(p: Point2, a: Point2, b: Point2): Point2 {
   return { x: a.x + abx * t, z: a.z + abz * t };
 }
 
-/** Colide a bola (pos/vel mutáveis) com um segmento; devolve true se houve contato. */
-function collideSegment(
-  pos: Point2,
-  vel: Vec2,
-  segA: Point2,
-  segB: Point2,
-  restitution: number,
-): boolean {
-  const closest = closestPointOnSegment(pos, segA, segB);
-  let nx = pos.x - closest.x;
-  let nz = pos.z - closest.z;
-  const dist = Math.hypot(nx, nz);
-  if (dist >= BALL_RADIUS) return false;
-  if (dist > 1e-9) {
-    nx /= dist;
-    nz /= dist;
-  } else {
-    // Centro exatamente sobre o segmento: usa a normal do segmento,
-    // escolhendo o lado para onde a bola se move.
-    const abx = segB.x - segA.x;
-    const abz = segB.z - segA.z;
-    const len = Math.hypot(abx, abz) || 1;
-    nx = -abz / len;
-    nz = abx / len;
-    if (vel.x * nx + vel.z * nz > 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-    pos.x = closest.x + nx * BALL_RADIUS;
-    pos.z = closest.z + nz * BALL_RADIUS;
-    const vn = vel.x * nx + vel.z * nz;
-    if (vn < 0) {
-      vel.x -= (1 + restitution) * vn * nx;
-      vel.z -= (1 + restitution) * vn * nz;
-    }
-    return true;
-  }
-  pos.x += nx * (BALL_RADIUS - dist);
-  pos.z += nz * (BALL_RADIUS - dist);
-  const vn = vel.x * nx + vel.z * nz;
-  if (vn < 0) {
-    vel.x -= (1 + restitution) * vn * nx;
-    vel.z -= (1 + restitution) * vn * nz;
-  }
-  return true;
+/** Contato com uma peça fixa: ponto mais próximo dela e a distância mínima do centro da bola. */
+interface StaticContact {
+  x: number;
+  z: number;
+  minDist: number;
+  restitution: number;
+  /** Contato com um ponto (ponta de parede, canto, cubo) em vez de uma face reta. */
+  round: boolean;
+  /** Normal usada só quando o centro da bola está exatamente sobre a peça. */
+  fallbackX: number;
+  fallbackZ: number;
 }
 
 /**
- * Laterais de morros/rampas/platôs são sólidas para quem está embaixo: sem isto
- * a bola "escalava" o morro ao encostar na lateral. Quem está em cima passa
- * livre e cai pela borda; a subida pela frente da rampa não tem degrau.
+ * O contato fixo mais PROFUNDO em `pos` (paredes, cubos de varredor e laterais
+ * de morro), ou null. Resolver o mais fundo primeiro evita a "quina fantasma": na
+ * emenda de duas paredes alinhadas, a ponta da vizinha desviava a bola.
+ *
+ * Laterais de morros/rampas/platôs são sólidas só para quem está embaixo. Quem
+ * está em cima passa livre e cai pela borda; a frente da rampa não tem degrau.
  */
-function collideLedges(hole: Hole, pos: Point2, vel: Vec2): boolean {
-  let hit = false;
+function deepestStaticContact(hole: Hole, pos: Point2): StaticContact | null {
+  let best: StaticContact | null = null;
+  let bestDepth = 1e-9;
+
+  for (const wall of hole.walls) {
+    const abx = wall.b.x - wall.a.x;
+    const abz = wall.b.z - wall.a.z;
+    const len2 = abx * abx + abz * abz;
+    const raw = len2 === 0 ? 0 : ((pos.x - wall.a.x) * abx + (pos.z - wall.a.z) * abz) / len2;
+    const t = Math.max(0, Math.min(1, raw));
+    const x = wall.a.x + abx * t;
+    const z = wall.a.z + abz * t;
+    const minDist = BALL_RADIUS + WALL_HALF_WIDTH;
+    const depth = minDist - Math.hypot(pos.x - x, pos.z - z);
+    if (depth <= bestDepth) continue;
+    const len = Math.sqrt(len2) || 1;
+    bestDepth = depth;
+    best = {
+      x,
+      z,
+      minDist,
+      restitution: wall.restitution ?? DEFAULT_WALL_RESTITUTION,
+      round: raw <= 0 || raw >= 1,
+      fallbackX: -abz / len,
+      fallbackZ: abx / len,
+    };
+  }
+
+  for (const sweeper of hole.sweepers) {
+    if (sweeper.length <= 0) continue;
+    const minDist = BALL_RADIUS + SWEEPER_HUB_RADIUS;
+    const depth = minDist - Math.hypot(pos.x - sweeper.center.x, pos.z - sweeper.center.z);
+    if (depth <= bestDepth) continue;
+    bestDepth = depth;
+    best = {
+      x: sweeper.center.x,
+      z: sweeper.center.z,
+      minDist,
+      restitution: DEFAULT_WALL_RESTITUTION,
+      round: true,
+      fallbackX: 1,
+      fallbackZ: 0,
+    };
+  }
+
   for (const patch of hole.heights) {
     const r = patch.rect;
-    const cx = Math.max(r.minX, Math.min(r.maxX, pos.x));
-    const cz = Math.max(r.minZ, Math.min(r.maxZ, pos.z));
-    let nx = pos.x - cx;
-    let nz = pos.z - cz;
-    const dist = Math.hypot(nx, nz);
+    const x = Math.max(r.minX, Math.min(r.maxX, pos.x));
+    const z = Math.max(r.minZ, Math.min(r.maxZ, pos.z));
+    const dx = pos.x - x;
+    const dz = pos.z - z;
+    const dist = Math.hypot(dx, dz);
     // dist ~0: o centro já está sobre o patch (a bola está em cima dele).
-    if (dist < 1e-9 || dist >= BALL_RADIUS) continue;
-    nx /= dist;
-    nz /= dist;
-    const top = patch.height0 + patch.gradX * (cx - r.minX) + patch.gradZ * (cz - r.minZ);
-    const below = heightAt(hole, cx + nx * 1e-3, cz + nz * 1e-3);
+    if (dist < 1e-9 || BALL_RADIUS - dist <= bestDepth) continue;
+    const top = patch.height0 + patch.gradX * (x - r.minX) + patch.gradZ * (z - r.minZ);
+    const below = heightAt(hole, x + (dx / dist) * 1e-3, z + (dz / dist) * 1e-3);
     if (top - below <= LEDGE_MAX_STEP) continue;
-    pos.x = cx + nx * BALL_RADIUS;
-    pos.z = cz + nz * BALL_RADIUS;
-    const vn = vel.x * nx + vel.z * nz;
-    if (vn < 0) {
-      vel.x -= (1 + DEFAULT_WALL_RESTITUTION) * vn * nx;
-      vel.z -= (1 + DEFAULT_WALL_RESTITUTION) * vn * nz;
-    }
-    hit = true;
+    bestDepth = BALL_RADIUS - dist;
+    best = {
+      x,
+      z,
+      minDist: BALL_RADIUS,
+      restitution: DEFAULT_WALL_RESTITUTION,
+      round: dx !== 0 && dz !== 0,
+      fallbackX: 1,
+      fallbackZ: 0,
+    };
   }
-  return hit;
+
+  return best;
+}
+
+/**
+ * Resolve todos os contatos com peças fixas (pos/vel mutáveis); devolve true se
+ * houve algum. A bola volta ao instante exato do toque antes de refletir e então
+ * percorre o tempo que sobrou: sem isso, a normal numa quina saía de uma posição
+ * já afundada e o quique mudava conforme o alinhamento dos passos.
+ */
+function collideStatic(hole: Hole, pos: Point2, vel: Vec2, dt: number): boolean {
+  let budget = dt;
+  for (let i = 0; i < MAX_CONTACT_ITERATIONS; i++) {
+    const c = deepestStaticContact(hole, pos);
+    if (!c) return i > 0;
+
+    let nx = pos.x - c.x;
+    let nz = pos.z - c.z;
+    let dist = Math.hypot(nx, nz);
+    if (dist > 1e-9) {
+      nx /= dist;
+      nz /= dist;
+    } else {
+      const side = vel.x * c.fallbackX + vel.z * c.fallbackZ > 0 ? -1 : 1;
+      nx = c.fallbackX * side;
+      nz = c.fallbackZ * side;
+      dist = 0;
+    }
+
+    let back = 0;
+    let vn = vel.x * nx + vel.z * nz;
+    if (vn < 0) {
+      if (c.round) {
+        // |p - v·t - c| = minDist, raiz positiva (o centro está dentro do círculo).
+        const px = pos.x - c.x;
+        const pz = pos.z - c.z;
+        const a = vel.x * vel.x + vel.z * vel.z;
+        const b = px * vel.x + pz * vel.z;
+        const k = px * px + pz * pz - c.minDist * c.minDist;
+        back = (b + Math.sqrt(Math.max(0, b * b - a * k))) / a;
+      } else {
+        back = (c.minDist - dist) / -vn;
+      }
+      // Penetração que a própria velocidade não explica (empurrão): só separa.
+      if (!(back <= budget)) back = 0;
+      if (back > 0 && c.round) {
+        nx = (pos.x - vel.x * back - c.x) / c.minDist;
+        nz = (pos.z - vel.z * back - c.z) / c.minDist;
+        vn = vel.x * nx + vel.z * nz;
+      }
+    }
+
+    if (back > 0) {
+      pos.x -= vel.x * back;
+      pos.z -= vel.z * back;
+      budget = back;
+    } else {
+      pos.x = c.x + nx * c.minDist;
+      pos.z = c.z + nz * c.minDist;
+    }
+    if (vn < 0) {
+      vel.x -= (1 + c.restitution) * vn * nx;
+      vel.z -= (1 + c.restitution) * vn * nz;
+    }
+    pos.x += vel.x * back;
+    pos.z += vel.z * back;
+  }
+  return true;
 }
 
 export function movingWallSegment(
@@ -209,7 +302,7 @@ function collideMovingWall(
   let nx = pos.x - closest.x;
   let nz = pos.z - closest.z;
   const dist = Math.hypot(nx, nz);
-  const minDist = BALL_RADIUS + 0.16;
+  const minDist = BALL_RADIUS + GATE_HALF_WIDTH;
   if (dist >= minDist) return false;
   if (dist > 1e-9) {
     nx /= dist;
@@ -262,7 +355,44 @@ function applyPortalCheck(hole: Hole, pos: Point2, vel: Vec2, cooldown: number):
   return cooldown;
 }
 
-function isInsideSweeperReach(hole: Hole, pos: Point2): boolean {
+/** Distância até a área varrida por um portão (paralelogramo centro ± barra ± amplitude). */
+function distToGateSweep(mw: MovingWall, pos: Point2): number {
+  const ux = Math.cos(mw.angle) * mw.halfLength;
+  const uz = Math.sin(mw.angle) * mw.halfLength;
+  const { x: vx, z: vz } = mw.axis;
+  const px = pos.x - mw.center.x;
+  const pz = pos.z - mw.center.z;
+  const det = ux * vz - uz * vx;
+  if (Math.abs(det) > 1e-9) {
+    const s = (px * vz - pz * vx) / det;
+    const t = (ux * pz - uz * px) / det;
+    if (Math.abs(s) <= 1 && Math.abs(t) <= 1) return 0;
+  }
+  const p = { x: px, z: pz };
+  const corners: Point2[] = [
+    { x: -ux - vx, z: -uz - vz },
+    { x: ux - vx, z: uz - vz },
+    { x: ux + vx, z: uz + vz },
+    { x: -ux + vx, z: -uz + vz },
+  ];
+  let best = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const c = closestPointOnSegment(p, corners[i]!, corners[(i + 1) % 4]!);
+    best = Math.min(best, Math.hypot(p.x - c.x, p.z - c.z));
+  }
+  return best;
+}
+
+/**
+ * No caminho de um varredor ou portão em movimento: parar aqui faria a peça
+ * atravessar a bola depois da tacada, então a simulação espera o golpe.
+ */
+function isInMovingHazardReach(hole: Hole, pos: Point2): boolean {
+  for (const mw of hole.movingWalls ?? []) {
+    if (Math.abs(mw.speed) < 1e-4 || Math.hypot(mw.axis.x, mw.axis.z) < 1e-4) continue;
+    // 1 mm de folga: no fim do curso o portão deixa a bola exatamente no limite.
+    if (distToGateSweep(mw, pos) < BALL_RADIUS + GATE_HALF_WIDTH - 1e-3) return true;
+  }
   for (const sw of hole.sweepers) {
     if (sw.length <= 0 || Math.abs(sw.angularSpeed) < 1e-4) continue;
     const dist = Math.hypot(pos.x - sw.center.x, pos.z - sw.center.z);
@@ -396,6 +526,8 @@ export function simulateShot(
   const reversalSteps: number[] = [];
   let prevAccelSign = 0;
   let portalCooldown = 0;
+  let anchor: Point2 = { ...pos };
+  let anchorStep = 0;
 
   const finish = (outcome: ShotOutcome, endPos: Point2, step: number): ShotResult => {
     const last = trajectory[trajectory.length - 1];
@@ -520,13 +652,7 @@ export function simulateShot(
         lastContactStep = step;
       }
 
-      if (collideLedges(hole, pos, vel)) lastContactStep = step;
-
-      for (const wall of hole.walls) {
-        if (collideSegment(pos, vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {
-          lastContactStep = step;
-        }
-      }
+      if (collideStatic(hole, pos, vel, subDt)) lastContactStep = step;
 
       // Água: encerra na entrada da zona.
       if (surfaceAt(hole, pos.x, pos.z) === 'water') {
@@ -582,18 +708,24 @@ export function simulateShot(
       return finish('holed', hole.cup.pos, step);
     }
 
+    if (Math.hypot(pos.x - anchor.x, pos.z - anchor.z) > SETTLE_RANGE) {
+      anchor = { ...pos };
+      anchorStep = step;
+    }
+    const inHazard = isInMovingHazardReach(hole, pos);
+
     // Repouso: velocidade zerada pela fricção E a aceleração aplicada
     // (slope/ventilador) não vence a fricção E não está parada no caminho de um
-    // varredor girando (senão o braço atravessaria a bola parada depois!).
+    // varredor ou portão (senão a peça atravessaria a bola parada depois!).
     if (
       speedAfter === 0 &&
       Math.hypot(ax, az) <= decel + 1e-9 &&
-      !isInsideSweeperReach(hole, pos)
+      !inHazard
     ) {
       return finish('rest', pos, step);
     }
 
-    if (settled) {
+    if ((settled && !inHazard) || step - anchorStep >= HAZARD_WAIT_STEPS) {
       return finish('rest', pos, step);
     }
   }
@@ -616,6 +748,9 @@ interface SimBall {
   reversalSteps: number[];
   prevAccelSign: number;
   portalCooldown: number;
+  /** Último ponto de onde a bola se afastou de verdade, e quando. */
+  anchor: Point2;
+  anchorStep: number;
 }
 
 function simulateMultiBallShot(
@@ -644,6 +779,8 @@ function simulateMultiBallShot(
     reversalSteps: [],
     prevAccelSign: 0,
     portalCooldown: 0,
+    anchor: { x: start.x, z: start.z },
+    anchorStep: 0,
   };
 
   const balls: SimBall[] = [
@@ -663,6 +800,8 @@ function simulateMultiBallShot(
       reversalSteps: [] as number[],
       prevAccelSign: 0,
       portalCooldown: 0,
+      anchor: { x: ob.pos.x, z: ob.pos.z },
+      anchorStep: 0,
     })),
   ];
 
@@ -789,11 +928,11 @@ function simulateMultiBallShot(
       // Colisão elástica bola x bola (permite empurrar o amiguinho!)
       for (let i = 0; i < balls.length; i++) {
         const a = balls[i]!;
-        if (a.done) continue;
+        if (a.done && a.outcome !== 'rest') continue;
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j]!;
-          if (b.done) continue;
-          if (!a.touched && !b.touched) continue;
+          if (b.done && b.outcome !== 'rest') continue;
+          if ((a.done || !a.touched) && (b.done || !b.touched)) continue;
           const dx = b.pos.x - a.pos.x;
           const dz = b.pos.z - a.pos.z;
           const dist = Math.hypot(dx, dz);
@@ -807,22 +946,38 @@ function simulateMultiBallShot(
           ) {
             const nx = dist > 1e-9 ? dx / dist : 1;
             const nz = dist > 1e-9 ? dz / dist : 0;
-            const overlap = (minBallDist - dist) * 0.5;
-            a.pos.x -= nx * overlap;
-            a.pos.z -= nz * overlap;
-            b.pos.x += nx * overlap;
-            b.pos.z += nz * overlap;
-
             const rvx = b.vel.x - a.vel.x;
             const rvz = b.vel.z - a.vel.z;
             const vn = rvx * nx + rvz * nz;
-            if (vn < 0) {
-              const imp = (-(1 + BALL_RESTITUTION) * vn) * 0.5;
-              a.vel.x -= imp * nx;
-              a.vel.z -= imp * nz;
-              b.vel.x += imp * nx;
-              b.vel.z += imp * nz;
+
+            // Bola que já parou nesta tacada continua sólida: uma batida a acorda;
+            // um encosto leve a trata como fixa (senão o monte nunca assentaria).
+            const wake = vn < -WAKE_SPEED;
+            for (const s of [a, b]) {
+              if (!s.done || !wake) continue;
+              s.done = false;
+              s.stepPositions = [{ ...s.pos }];
+              s.reversalSteps = [];
+              s.prevAccelSign = 0;
+              s.anchor = { ...s.pos };
+              s.anchorStep = step;
             }
+            const shareA = a.done ? 0 : b.done ? 1 : 0.5;
+            const shareB = 1 - shareA;
+            const overlap = minBallDist - dist;
+            a.pos.x -= nx * overlap * shareA;
+            a.pos.z -= nz * overlap * shareA;
+            b.pos.x += nx * overlap * shareB;
+            b.pos.z += nz * overlap * shareB;
+            if (vn < 0) {
+              const imp = -(1 + BALL_RESTITUTION) * vn;
+              a.vel.x -= imp * nx * shareA;
+              a.vel.z -= imp * nz * shareA;
+              b.vel.x += imp * nx * shareB;
+              b.vel.z += imp * nz * shareB;
+            }
+            if (!a.touched) a.anchorStep = step;
+            if (!b.touched) b.anchorStep = step;
             a.touched = true;
             b.touched = true;
             a.lastContactStep = step;
@@ -882,13 +1037,7 @@ function simulateMultiBallShot(
           b.lastContactStep = step;
         }
 
-        if (collideLedges(hole, b.pos, b.vel)) b.lastContactStep = step;
-
-        for (const wall of hole.walls) {
-          if (collideSegment(b.pos, b.vel, wall.a, wall.b, wall.restitution ?? DEFAULT_WALL_RESTITUTION)) {
-            b.lastContactStep = step;
-          }
-        }
+        if (collideStatic(hole, b.pos, b.vel, subDt)) b.lastContactStep = step;
 
         if (surfaceAt(hole, b.pos.x, b.pos.z) === 'water') {
           b.done = true;
@@ -953,6 +1102,11 @@ function simulateMultiBallShot(
 
       const speedAfter = Math.hypot(b.vel.x, b.vel.z);
       const distToCup = Math.hypot(b.pos.x - hole.cup.pos.x, b.pos.z - hole.cup.pos.z);
+      if (Math.hypot(b.pos.x - b.anchor.x, b.pos.z - b.anchor.z) > SETTLE_RANGE) {
+        b.anchor = { ...b.pos };
+        b.anchorStep = step;
+      }
+      const inHazard = isInMovingHazardReach(hole, b.pos);
 
       if (distToCup <= hole.cup.radius && (speedAfter === 0 || settled)) {
         b.done = true;
@@ -961,8 +1115,9 @@ function simulateMultiBallShot(
       } else if (
         (speedAfter === 0 &&
           Math.hypot(ax, az) <= decel + 1e-9 &&
-          !isInsideSweeperReach(hole, b.pos)) ||
-        settled
+          !inHazard) ||
+        (settled && !inHazard) ||
+        step - b.anchorStep >= HAZARD_WAIT_STEPS
       ) {
         b.done = true;
         b.outcome = 'rest';

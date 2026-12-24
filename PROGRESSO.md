@@ -168,3 +168,11 @@
 - **Câmera:** enquadramento por proporção da tela e visão geral que sempre cabe (`cameraFraming.ts`).
 - **Desempenho:** bots do modo standalone em Web Worker, shaders de mira/rastro compilados junto com a fase, aparelhos de toque começam no gráfico médio.
 - **Verificado só em emulação:** falta conferir fluidez e som num iPhone/Android de verdade.
+
+## Colisão nas paredes e chapéus (2026-12-23, pedido manual do usuário)
+
+- **Espessura:** a física tratava a parede como linha e a bola afundava 0,14 no bloco desenhado; agora usa a medida do desenho. O cubo do varredor também virou sólido.
+- **Quinas e emendas:** `collideStatic` resolve primeiro o contato mais fundo e volta ao instante do toque. Antes, a emenda de paredes alinhadas desviava a bola.
+- **Bola parada:** continua sólida até o fim da tacada (antes as outras passavam por dentro) e nunca para no caminho de um portão ou varredor.
+- **Chapéus:** a aba dobra encostada em paredes, obstáculos e chapéus vizinhos (`hatClearance.ts`), sem mudar a colisão.
+- **Medição (3.600 tacadas, 40 fases):** sobreposição máxima de 0,14 para 0 na parede e de 0,31 para 0 entre bolas. O bot termina as 40 fases.

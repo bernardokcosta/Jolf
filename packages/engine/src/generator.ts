@@ -8,7 +8,7 @@ import {
   type HoleTheme,
 } from './hole.js';
 import { SeededRng } from './rng.js';
-import { BALL_RADIUS } from './simulate.js';
+import { BALL_RADIUS, WALL_HALF_WIDTH } from './simulate.js';
 import type { Point2 } from './types.js';
 
 /**
@@ -105,7 +105,7 @@ export function validateHolePath(hole: Hole): boolean {
         t = Math.max(0, Math.min(1, t));
         const cx = wall.a.x + dx * t;
         const cz = wall.a.z + dz * t;
-        if (Math.hypot(x - cx, z - cz) < BALL_RADIUS + 0.15) {
+        if (Math.hypot(x - cx, z - cz) < BALL_RADIUS + WALL_HALF_WIDTH + 0.01) {
           b = true;
           break;
         }

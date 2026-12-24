@@ -3,6 +3,7 @@ import {
   heightAt,
   movingWallSegment,
   SeededRng,
+  WALL_HALF_WIDTH,
   type Hole,
   type HoleTheme,
   type MovingWall,
@@ -12,6 +13,7 @@ import {
 import * as THREE from 'three';
 import { batchStaticMeshes } from './batchStatic';
 import { buildContactShade, buildLedgeTrim } from './groundDetail';
+import { WALL_CAP_HEIGHT, WALL_CAP_OVERHANG, WALL_HEIGHT } from './hatClearance';
 import { getPbrTextureSet, preloadPbrTextures, type PbrSurfaceId } from './proceduralTextures';
 
 /**
@@ -1084,8 +1086,9 @@ export function buildCourse(hole: Hole): CourseScene {
   }
 
   // Paredes estilo trilho de mini-golfe com materiais PBR (normal + roughness + clearcoat).
-  const WALL_H = 0.68;
-  const WALL_T = 0.28;
+  const WALL_H = WALL_HEIGHT;
+  // Mesma espessura da colisão: a bola encosta na face, sem entrar nem flutuar.
+  const WALL_T = WALL_HALF_WIDTH * 2;
   const isGlazedWall = palette.wallSurface === 'pastelWall' || palette.wallSurface === 'ice';
   const wallMat = isGlazedWall
     ? pbrPhysMat(palette.wallSurface, 2, 1, 0.95, {
@@ -1148,10 +1151,10 @@ export function buildCourse(hole: Hole): CourseScene {
     group.add(body);
 
     const cap = new THREE.Mesh(
-      new THREE.BoxGeometry(len, 0.1, WALL_T + 0.06),
+      new THREE.BoxGeometry(len, WALL_CAP_HEIGHT, WALL_T + WALL_CAP_OVERHANG * 2),
       isSuper ? superCapMat : capMat,
     );
-    cap.position.set(mx, topY + 0.05, mz);
+    cap.position.set(mx, topY + WALL_CAP_HEIGHT / 2, mz);
     cap.rotation.y = angle;
     cap.castShadow = true;
     cap.receiveShadow = true;
@@ -1208,7 +1211,10 @@ export function buildCourse(hole: Hole): CourseScene {
   }
 
   if (postHeights.size > 0) {
-    const unitPostGeo = new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.66, 1, 14);
+    // Fuste rente à face da parede (é a ponta arredondada que a bola toca); só o
+    // colar, na altura da tampa, sobra para fora.
+    const unitPostGeo = new THREE.CylinderGeometry(WALL_HALF_WIDTH, WALL_HALF_WIDTH, 1, 20);
+    const collarGeo = new THREE.CylinderGeometry(WALL_T * 0.62, WALL_T * 0.62, 0.14, 14);
     const finialGeo = new THREE.SphereGeometry(WALL_T * 0.63, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
     for (const postInfo of postHeights.values()) {
       // Postes 0.04u mais altos que a tampa evitam qualquer Z-fighting nas quinas.
@@ -1219,6 +1225,12 @@ export function buildCourse(hole: Hole): CourseScene {
       post.castShadow = true;
       post.receiveShadow = true;
       group.add(post);
+
+      const collar = new THREE.Mesh(collarGeo, capMat);
+      collar.position.set(postInfo.x, postInfo.maxY + 0.07, postInfo.z);
+      collar.castShadow = true;
+      collar.receiveShadow = true;
+      group.add(collar);
 
       // Tampa arredondada suave no topo de cada poste de quina
       const finialCap = new THREE.Mesh(finialGeo, capMat);

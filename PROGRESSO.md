@@ -177,7 +177,7 @@
 - **Chapéus:** a aba dobra encostada em paredes, obstáculos e chapéus vizinhos (`hatClearance.ts`), sem mudar a colisão.
 - **Medição (3.600 tacadas, 40 fases):** sobreposição máxima de 0,14 para 0 na parede e de 0,31 para 0 entre bolas. O bot termina as 40 fases.
 
-## Recursos do Veyvox 1.18.4 (2026-12-24, pedido manual do usuário)
+## Recursos do Veyvox 1.18.4 (2026-12-24, v0.6.0, pedido manual do usuário)
 
 - **Contrato:** nada quebrou; `hostTypes.ts` virou cópia da 1.18.4. A permissão nova `realtime.data` ficou de fora: exigiria aprovação do admin e um Veyvox 1.18.4+.
 - **Tela inteira no celular** com a tela sempre acesa. O wake lock próprio era recusado dentro do iframe. O cabeçalho deixa livre o centro do topo, onde o Veyvox desenha três botões.

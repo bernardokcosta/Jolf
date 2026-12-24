@@ -169,7 +169,7 @@
 - **Desempenho:** bots do modo standalone em Web Worker, shaders de mira/rastro compilados junto com a fase, aparelhos de toque começam no gráfico médio.
 - **Verificado só em emulação:** falta conferir fluidez e som num iPhone/Android de verdade.
 
-## Colisão nas paredes e chapéus (2026-12-23, pedido manual do usuário)
+## Colisão nas paredes e chapéus (2026-12-23, v0.5.1, pedido manual do usuário)
 
 - **Espessura:** a física tratava a parede como linha e a bola afundava 0,14 no bloco desenhado; agora usa a medida do desenho. O cubo do varredor também virou sólido.
 - **Quinas e emendas:** `collideStatic` resolve primeiro o contato mais fundo e volta ao instante do toque. Antes, a emenda de paredes alinhadas desviava a bola.

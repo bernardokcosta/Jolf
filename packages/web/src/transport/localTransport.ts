@@ -123,6 +123,8 @@ export class LocalTransport implements JolfTransport {
       reducedMotion: false,
       audio: { deafened: false, sfxVolume: 0.8 },
       focused: true,
+      visible: true,
+      immersive: false,
       capabilities: { ranking: false, bots: true },
     };
     this.match = new JolfMatch('local-room', 'local-channel', ME, {

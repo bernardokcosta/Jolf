@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createGamePlugin,
   type GameHostContext,
@@ -351,5 +351,61 @@ describe('JOLF server-plugin', () => {
     // Espectador no mesmo canal consegue ler o estado para assistir a partida sem erro.
     const specState = plugin.getState(roomId, 'chan-1', 'stranger', {}) as { roomId: string };
     expect(specState.roomId).toBe(roomId);
+  });
+
+  describe('quem fecha o jogo sem sair da call', () => {
+    const TURN_MS = 31_000;
+
+    function playing() {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
+      const { host } = fakeHost();
+      const plugin = createGamePlugin(host);
+      const { roomId } = plugin.createRoom('chan-1', 'host', {}, {});
+      const snap = cmd(plugin, roomId, 'u2', { type: 'join', gameId: 'jolf' });
+      cmd(plugin, roomId, 'host', { type: 'start', gameId: 'jolf', revision: snap.revision });
+      const read = (userId: string) => plugin.getState(roomId, 'chan-1', userId, {}) as LeftSnapshot;
+      const putt = () =>
+        cmd(plugin, roomId, 'u2', {
+          type: 'shoot',
+          gameId: 'jolf',
+          revision: read('u2').revision,
+          angleRad: 0,
+          power: 0,
+        });
+      const expireTurn = () => {
+        vi.advanceTimersByTime(TURN_MS);
+        plugin.tick();
+      };
+      return { plugin, roomId, read, putt, expireTurn };
+    }
+
+    type LeftSnapshot = Omit<Snapshot, 'players'> & { hostId: string; players: { userId: string; left: boolean }[] };
+    const isLeft = (snap: LeftSnapshot, userId: string) =>
+      snap.players.find((p) => p.userId === userId)!.left;
+
+    afterEach(() => vi.useRealTimers());
+
+    it('perde os turnos no segundo tempo esgotado e volta ao reabrir', () => {
+      const { plugin, roomId, read, putt, expireTurn } = playing();
+      expireTurn();
+      expect(isLeft(read('u2'), 'host')).toBe(false);
+      putt();
+      expireTurn();
+      expect(isLeft(read('u2'), 'host')).toBe(true);
+      expect(read('u2').hostId).toBe('u2');
+
+      cmd(plugin, roomId, 'host', { type: 'join', gameId: 'jolf' });
+      expect(isLeft(read('u2'), 'host')).toBe(false);
+    });
+
+    it('quem só está distraído, com o jogo aberto, continua na partida', () => {
+      const { read, putt, expireTurn } = playing();
+      expireTurn();
+      putt();
+      read('host');
+      expireTurn();
+      expect(isLeft(read('u2'), 'host')).toBe(false);
+    });
   });
 });

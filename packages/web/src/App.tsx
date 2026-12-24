@@ -27,7 +27,7 @@ import { useCompactLayout, useTouchInput } from './hooks/useScreen';
 import { useWakeLock } from './hooks/useWakeLock';
 import { getLanguageDirection, normalizeLanguage } from './i18n/languages';
 import { getTranslations, type TranslationStrings } from './i18n/translations';
-import { syncBackgroundMusic, unlockSfx, useJolfPreferences } from './stores/jolfPreferences';
+import { playSfx, syncBackgroundMusic, unlockSfx, useJolfPreferences } from './stores/jolfPreferences';
 import { useJolfStore } from './stores/jolfStore';
 import { preloadCourseTextures } from './three/buildCourse';
 import { GameCanvas } from './three/GameCanvas';
@@ -165,7 +165,26 @@ export function App() {
 
   const compact = useCompactLayout();
   const touch = useTouchInput();
-  useWakeLock(rawSnapshot?.phase === 'playing');
+  const matchRunning = rawSnapshot?.phase === 'playing';
+  // O iframe do Veyvox não tem permissão para isto; lá quem segura a tela é o host.
+  useWakeLock(matchRunning && !isVeyvox);
+  const transport = useJolfStore((s) => s.transport);
+  const hostReady = context !== null;
+  useEffect(() => {
+    if (hostReady) transport?.setPresentation?.(matchRunning);
+  }, [transport, hostReady, matchRunning]);
+
+  const immersive = context?.immersive ?? false;
+  useEffect(() => {
+    document.documentElement.classList.toggle('immersive', immersive);
+  }, [immersive]);
+
+  // Quem minimizou o jogo ou foi ao chat perderia a vez sem perceber.
+  const serverSaysMyTurn = matchRunning && rawSnapshot.currentPlayerId === context?.userId;
+  useEffect(() => {
+    const host = useJolfStore.getState().context;
+    if (serverSaysMyTurn && host && !(host.visible && host.focused)) playSfx('turn', host.audio);
+  }, [serverSaysMyTurn]);
 
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
@@ -516,14 +535,20 @@ export function App() {
       {/* Tela pequena: buraco, placar em uma linha, câmera e menu */}
       {compact && (
         <header className="hud-top pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2">
-          <div className="glass flex h-11 min-w-0 items-center gap-2 rounded-xl px-2.5 shadow">
+          <div className="hud-title glass flex h-11 min-w-0 items-center gap-2 rounded-xl px-2.5 shadow">
             <img src="./icon.png" alt="JOLF" className="h-7 w-7 shrink-0 rounded-lg" />
             {inMatch ? (
               <div className="min-w-0 leading-tight">
-                <div className="whitespace-nowrap text-xs font-black">
-                  {t.hole} {snapshot.holeIndex}/{totalHoles} · {t.par} {snapshot.par}
+                <div className="truncate text-xs font-black">
+                  {t.hole} {snapshot.holeIndex}/{totalHoles}
+                  {!immersive && ` · ${t.par} ${snapshot.par}`}
                 </div>
-                {holeName && (
+                {immersive && (
+                  <div className="truncate text-[0.6875rem] text-txt-secondary">
+                    {t.par} {snapshot.par}
+                  </div>
+                )}
+                {holeName && !immersive && (
                   <div className="max-w-[9.5rem] truncate text-[0.6875rem] text-txt-secondary">
                     {holeName}
                   </div>

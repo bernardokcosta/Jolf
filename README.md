@@ -52,6 +52,10 @@ um de cada vez, arrasta para mirar, solta para bater — e desvia das armadilhas
 Compatível com o Veyvox 1.18 (processo isolado e permissões declaradas) e com o 1.17. O jogo
 pede três permissões: presença na voz, perfis dos jogadores e gravação do ranking.
 
+A partir do Veyvox 1.18.4, no celular o jogo ocupa a tela inteira e não deixa ela apagar, a
+partida continua depois de uma queda da chamada, o apertar-para-falar funciona com o teclado no
+jogo, e um som avisa a sua vez quando o jogo está minimizado.
+
 ## Desenvolvimento
 
 Requer Node 22/24/26 e pnpm 10 (mesmas versões do Juno/Veyvox).

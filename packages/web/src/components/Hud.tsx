@@ -97,7 +97,7 @@ export function ScoreStrip({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="pointer-events-auto relative order-last w-full landscape:order-none landscape:w-auto landscape:min-w-0 landscape:flex-1">
+    <div className="hud-scores pointer-events-auto relative order-last w-full landscape:order-none landscape:w-auto landscape:min-w-0 landscape:flex-1">
       {open && <Dismiss onDismiss={() => setOpen(false)} />}
       <button
         type="button"

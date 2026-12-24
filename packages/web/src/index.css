@@ -74,6 +74,57 @@ input {
     max(0.75rem, env(safe-area-inset-left));
 }
 
+/*
+ * Tela inteira do Veyvox no celular: ele desenha três botões no centro do topo
+ * (128px de largura, até ~44px + a área segura, que o iframe não consegue ler).
+ * O cabeçalho fica nos cantos e o resto começa abaixo deles.
+ */
+.immersive .hud-title {
+  max-width: calc(50% - 5rem);
+}
+
+.immersive .hud-title img {
+  display: none;
+}
+
+.immersive .hud-scores {
+  order: 9999;
+  flex: none;
+  width: 100%;
+  margin-top: 1.75rem;
+}
+
+.immersive .compact-below-header {
+  top: 9rem;
+}
+
+.immersive .safe-pad {
+  padding-top: 4.5rem;
+}
+
+@media (orientation: landscape) {
+  /* Deitado, o recorte da câmera fica de lado. */
+  .immersive .hud-top,
+  .immersive .hud-bottom {
+    padding-left: 2.5rem;
+    padding-right: 2.5rem;
+  }
+
+  /* Largura + margens somam a linha toda: o placar desce, centralizado. */
+  .immersive .hud-scores {
+    width: 24rem;
+    margin: 0 calc(50% - 12rem);
+  }
+
+  .immersive .compact-below-header {
+    top: 7.25rem;
+  }
+
+  .immersive .safe-pad {
+    padding-top: 3.25rem;
+  }
+}
+
 .glass {
   background: rgba(11, 22, 18, 0.72);
   backdrop-filter: blur(14px);

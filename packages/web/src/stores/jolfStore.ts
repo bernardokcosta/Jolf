@@ -13,7 +13,7 @@ import {
   type JolfTransport,
 } from '../transport/types';
 import { VeyvoxBridgeTransport } from '../transport/veyvoxBridge';
-import { useJolfPreferences } from './jolfPreferences';
+import { setAudioBridge, useJolfPreferences } from './jolfPreferences';
 
 export type CameraMode = 'follow' | 'overview';
 
@@ -77,7 +77,32 @@ interface JolfState {
 
 let inFlightLoad: Promise<void> | null = null;
 let queuedRefresh = false;
-let unsubscribeInvalidated: (() => void) | null = null;
+let unsubscribeTransport: (() => void) | null = null;
+/** Saída pedida: o `left` no próximo estado não é uma queda a reconectar. */
+let leaving = false;
+let lastSyncAt = 0;
+let lastLoadFailed = false;
+let serverClockOffsetMs = 0;
+
+const RESYNC_CHECK_MS = 3_000;
+const RESYNC_IDLE_MS = 30_000;
+
+/**
+ * O Veyvox mantém o jogo aberto enquanto a chamada reconecta, mas os avisos de
+ * jogada desse intervalo se perdem. Pede o estado de novo se o último pedido
+ * falhou, se o tempo da vez já venceu sem novidade ou se faz tempo que não lê.
+ */
+export function needsResync(input: {
+  snapshot: Pick<JolfSnapshot, 'turnDeadlineAt'> | null;
+  lastLoadFailed: boolean;
+  lastSyncAt: number;
+  now: number;
+  serverClockOffsetMs: number;
+}): boolean {
+  if (input.lastLoadFailed || input.now - input.lastSyncAt >= RESYNC_IDLE_MS) return true;
+  const deadline = input.snapshot?.turnDeadlineAt;
+  return !!deadline && input.now + input.serverClockOffsetMs > deadline + RESYNC_CHECK_MS;
+}
 
 function isNotMember(e: unknown): boolean {
   return (
@@ -98,10 +123,20 @@ function errorCode(e: unknown): string {
 }
 
 export const useJolfStore = create<JolfState>((set, get) => {
+  const detachTransport = () => {
+    unsubscribeTransport?.();
+    unsubscribeTransport = null;
+    setAudioBridge(null);
+    get().transport?.dispose();
+  };
+
   const applyIncomingSnapshot = (
     next: JolfSnapshot,
     extra: Partial<JolfState> = {},
   ) => {
+    lastSyncAt = Date.now();
+    lastLoadFailed = false;
+    if (next.serverNow !== undefined) serverClockOffsetMs = next.serverNow - lastSyncAt;
     const state = get();
     const curDisplay = state.displaySnapshot;
     const shouldHoldForAnimation =
@@ -135,9 +170,8 @@ export const useJolfStore = create<JolfState>((set, get) => {
   };
 
   const attachTransport = async (transport: JolfTransport) => {
-    unsubscribeInvalidated?.();
-    unsubscribeInvalidated = null;
-    get().transport?.dispose();
+    detachTransport();
+    leaving = false;
 
     set({
       transport,
@@ -170,9 +204,28 @@ export const useJolfStore = create<JolfState>((set, get) => {
       return;
     }
 
-    unsubscribeInvalidated = transport.onInvalidated(() => {
+    setAudioBridge(transport.audio ?? null);
+    const offInvalidated = transport.onInvalidated(() => {
       void get().load();
     });
+    const offContext = transport.onContextChanged((context) => set({ context }));
+    lastSyncAt = Date.now();
+    lastLoadFailed = false;
+    const resync =
+      transport.mode === 'veyvox'
+        ? setInterval(() => {
+            const { snapshot } = get();
+            const now = Date.now();
+            if (needsResync({ snapshot, lastLoadFailed, lastSyncAt, now, serverClockOffsetMs })) {
+              void get().load();
+            }
+          }, RESYNC_CHECK_MS)
+        : undefined;
+    unsubscribeTransport = () => {
+      offInvalidated();
+      offContext();
+      clearInterval(resync);
+    };
     await get().load();
     const snapAfterLoad = get().snapshot;
     const meId = get().context?.userId;
@@ -240,9 +293,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
     },
 
     leaveStandaloneRoom: (notice = null) => {
-      unsubscribeInvalidated?.();
-      unsubscribeInvalidated = null;
-      get().transport?.dispose();
+      detachTransport();
       set({
         transport: null,
         context: null,
@@ -280,7 +331,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
 
     load: async () => {
       const { transport } = get();
-      if (!transport) return;
+      if (!transport || leaving) return;
       if (inFlightLoad) {
         queuedRefresh = true;
         return inFlightLoad;
@@ -293,6 +344,8 @@ export const useJolfStore = create<JolfState>((set, get) => {
           if (!prev || next.revision >= prev.revision) {
             applyIncomingSnapshot(next, { loading: false, error: null });
           } else {
+            lastSyncAt = Date.now();
+            lastLoadFailed = false;
             set({ loading: false, error: null });
           }
           const meId = get().context?.userId;
@@ -300,7 +353,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
           if (cur && meId && cur.phase === 'playing') {
             const mine = cur.players.find((p) => p.userId === meId);
             // Só tenta reconectar quem JÁ era jogador da partida e saiu; espectadores assistem direto!
-            if (mine && mine.left) {
+            if (mine && mine.left && !leaving) {
               void get().join();
             }
           }
@@ -313,6 +366,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
             transport.leaveRoom();
             return;
           }
+          lastLoadFailed = true;
           set({
             error: e instanceof TransportError ? (e.code ?? e.message) : 'load_failed',
             loading: false,
@@ -341,6 +395,7 @@ export const useJolfStore = create<JolfState>((set, get) => {
         ...(input.skin !== undefined ? { skin: input.skin } : {}),
         ...(input.botId !== undefined ? { botId: input.botId } : {}),
       };
+      if (input.type === 'leave') leaving = true;
       set({ pending: true, error: null });
       try {
         const next = await transport.sendCommand(body);
@@ -391,9 +446,8 @@ export const useJolfStore = create<JolfState>((set, get) => {
       })),
 
     dispose: () => {
-      unsubscribeInvalidated?.();
-      unsubscribeInvalidated = null;
-      get().transport?.dispose();
+      detachTransport();
+      leaving = false;
       set({
         transport: null,
         context: null,

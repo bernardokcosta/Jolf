@@ -176,3 +176,15 @@
 - **Bola parada:** continua sólida até o fim da tacada (antes as outras passavam por dentro) e nunca para no caminho de um portão ou varredor.
 - **Chapéus:** a aba dobra encostada em paredes, obstáculos e chapéus vizinhos (`hatClearance.ts`), sem mudar a colisão.
 - **Medição (3.600 tacadas, 40 fases):** sobreposição máxima de 0,14 para 0 na parede e de 0,31 para 0 entre bolas. O bot termina as 40 fases.
+
+## Recursos do Veyvox 1.18.4 (2026-12-24, pedido manual do usuário)
+
+- **Contrato:** nada quebrou; `hostTypes.ts` virou cópia da 1.18.4. A permissão nova `realtime.data` ficou de fora: exigiria aprovação do admin e um Veyvox 1.18.4+.
+- **Tela inteira no celular** com a tela sempre acesa. O wake lock próprio era recusado dentro do iframe. O cabeçalho deixa livre o centro do topo, onde o Veyvox desenha três botões.
+- **Teclado:** o jogo informa as teclas que usa e repassa as demais, para o apertar-para-falar do navegador continuar funcionando.
+- **Fora da tela:** minimizado, o jogo não desenha; ao voltar, pula o replay se a vez já está correndo. Som novo (`turn.wav`) avisa a vez de quem minimizou ou foi ao chat.
+- **Queda da chamada:** o cliente relê o estado quando o foco volta, quando a leitura falha, quando o tempo da vez vence sem novidade ou a cada 30 s.
+- **Quem fecha o jogo pelo X do Veyvox** sai dos turnos no segundo tempo esgotado (`watching`), em vez de segurar a mesa em todos os buracos. Reabrir devolve à partida.
+- **Som pelo Veyvox:** efeitos e música saem no dispositivo escolhido lá.
+- **Corrigido:** surdo, volume e idioma trocados no Veyvox durante a partida não chegavam ao jogo; sair podia disparar a reconexão automática.
+- **Verificado em emulação** (host simulado com a CSP e o sandbox da 1.18.4, Chrome): falta conferir num celular e num Veyvox de verdade.

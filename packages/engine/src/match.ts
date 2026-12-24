@@ -179,6 +179,12 @@ export type JolfCommand =
 export interface JolfMatchDeps {
   now: () => number;
   present: (userId: string) => boolean;
+  /**
+   * O cliente do jogador deu sinal desde `sinceMs`? Quem fecha o jogo pelos
+   * controles do Veyvox continua na call e não manda `leave`. Sem isto, todos
+   * contam como acompanhando.
+   */
+  watching?: (userId: string, sinceMs: number) => boolean;
   changed: (roomListChanged: boolean) => void;
   onFinish?: (standings: JolfStanding[]) => void;
 }
@@ -292,6 +298,7 @@ export class JolfMatch {
   private matchSeq = 1;
   private holeStartedAt = 0;
   private turnDeadlineAt: number | null = null;
+  private turnStartedAt = 0;
   private readonly consecutiveTimeouts = new Map<string, number>();
   private finishNotified = false;
 
@@ -502,13 +509,18 @@ export class JolfMatch {
       }
       return;
     }
-    p.left = true;
-    if (this.hostId === userId) {
-      const next = this.activePlayers()[0];
-      if (next) this.hostId = next.userId;
-    }
+    this.markLeft(p);
     if (wasCurrent && this.phase === 'playing') {
       this.advanceTurn(userId);
+    }
+  }
+
+  /** Fica no placar sem turnos; quem volta a abrir o jogo entra de novo. */
+  private markLeft(p: JolfPlayer): void {
+    p.left = true;
+    if (this.hostId === p.userId) {
+      const next = this.activePlayers()[0];
+      if (next) this.hostId = next.userId;
     }
   }
 
@@ -617,6 +629,7 @@ export class JolfMatch {
       if (!candidate || candidate.left) continue;
       if (candidate.holedHole || candidate.pickedUpHole) continue;
       this.currentPlayerId = candidate.userId;
+      this.turnStartedAt = this.deps.now();
       this.turnDeadlineAt = this.deps.now() + TURN_TIMEOUT_MS + Math.max(0, extraDelayMs);
       return;
     }
@@ -751,7 +764,9 @@ export class JolfMatch {
    * (aba fechada) — senão salas fantasmas vivem para sempre em buracos
    * infinitos; (2) no 1º turno estourado do jogador no buraco, aplica +1
    * tacada e passa a vez sem eliminar do buraco; no 2º consecutivo (AFK),
-   * recolhe o buraco cobrando o limite de tacadas + punição.
+   * recolhe o buraco cobrando o limite de tacadas + punição. Se nem o cliente
+   * dele acompanha mais a partida, sai dos turnos: senão os outros esperariam
+   * dois tempos inteiros por buraco até o fim.
    */
   tick(): void {
     if (this.pruneAbsent()) this.bump(true);
@@ -771,9 +786,10 @@ export class JolfMatch {
       else this.notify(p.userId, 'timeout');
     } else {
       this.pickUp(p, 'timeoutLimit');
+      if (this.deps.watching?.(p.userId, this.turnStartedAt) === false) this.markLeft(p);
     }
     this.advanceTurn(p.userId, 0, p.pickedUpHole ? NOTICE_PAUSE_MS : 0);
-    this.bump(false);
+    this.bump(p.left);
   }
 
   private finishMatch(person: JolfPerson): JolfSnapshot {

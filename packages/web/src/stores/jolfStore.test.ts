@@ -2,7 +2,7 @@ import type { JolfSnapshot } from '@jolf/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { LocalTransport } from '../transport/localTransport';
 import { TransportError, type JolfTransport } from '../transport/types';
-import { useJolfStore } from './jolfStore';
+import { needsResync, useJolfStore } from './jolfStore';
 
 describe('jolfStore.join', () => {
   it('already_member recarrega o estado em vez de travar no erro', async () => {
@@ -232,5 +232,39 @@ describe('jolfStore.join', () => {
     expect(useJolfStore.getState().snapshot?.holeIndex).toBe(2);
     expect(useJolfStore.getState().displaySnapshot?.holeIndex).toBe(1);
     useJolfStore.getState().dispose();
+  });
+
+  describe('volta da chamada', () => {
+    const base = {
+      snapshot: { turnDeadlineAt: 100_000 },
+      lastLoadFailed: false,
+      lastSyncAt: 90_000,
+      now: 95_000,
+      serverClockOffsetMs: 0,
+    };
+
+    it('só relê o estado quando algo indica que ele está velho', () => {
+      expect(needsResync(base)).toBe(false);
+      expect(needsResync({ ...base, lastLoadFailed: true })).toBe(true);
+      expect(needsResync({ ...base, now: 104_000 })).toBe(true);
+      // Relógio do servidor 9 s à frente: para ele o tempo da vez já venceu.
+      expect(needsResync({ ...base, serverClockOffsetMs: 9_000 })).toBe(true);
+      expect(needsResync({ ...base, snapshot: { turnDeadlineAt: null }, now: 121_000 })).toBe(true);
+    });
+  });
+
+  it('sair da partida não dispara a reconexão automática', async () => {
+    const transport = new LocalTransport();
+    const store = useJolfStore.getState;
+    useJolfStore.setState({ transport, context: await transport.ready(), snapshot: null });
+    await store().load();
+    await store().command({ type: 'start' });
+    const off = transport.onInvalidated(() => void store().load());
+    await store().command({ type: 'leave' });
+    await store().load();
+    const me = (await transport.readState()).players.find((p) => p.userId === 'local-host');
+    expect(me?.left).toBe(true);
+    off();
+    store().dispose();
   });
 });

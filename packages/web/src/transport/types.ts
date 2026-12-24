@@ -19,6 +19,10 @@ export interface JolfHostContextState {
     sfxVolume: number;
   };
   focused: boolean;
+  /** Fora da tela (minimizado, outra página do Veyvox): não precisa desenhar. */
+  visible: boolean;
+  /** O jogo cobre a tela do celular e o Veyvox desenha três botões no topo. */
+  immersive: boolean;
   capabilities: {
     ranking: boolean;
     bots: boolean;
@@ -70,9 +74,20 @@ export interface JolfStorageBridge {
   set(key: string, value: string | null): Promise<void>;
 }
 
+/** Som tocado pelo Veyvox: sai no dispositivo escolhido lá e segue o volume e o "surdo". */
+export interface JolfAudioBridge {
+  playSfx(assetPath: string, volume: number): void;
+  playMusic(assetPath: string, volume: number): void;
+  setMusicVolume(volume: number): void;
+  pauseMusic(): void;
+}
+
 export interface JolfTransport {
   readonly mode: 'veyvox' | 'local' | 'standalone';
   readonly storage?: JolfStorageBridge;
+  readonly audio?: JolfAudioBridge;
+  /** Pede a tela inteira no celular e, com `keepAwake`, que ela não apague. */
+  setPresentation?: (keepAwake: boolean) => void;
   ready(): Promise<JolfHostContextState>;
   getContext(): JolfHostContextState | null;
   readState(): Promise<JolfSnapshot>;

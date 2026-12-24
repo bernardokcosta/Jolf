@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { isSupportedLanguage, type SupportedLanguage } from '../i18n/languages';
 import { GRAPHICS_PREFERENCES, type GraphicsPreference } from '../three/quality';
-import type { JolfStorageBridge } from '../transport/types';
+import type { JolfAudioBridge, JolfStorageBridge } from '../transport/types';
 import { createAudio, resumeAudioContext, setAudioVolume } from './audioOutput';
 
 export type LanguagePreference = 'auto' | SupportedLanguage;
@@ -164,6 +164,36 @@ export const useJolfPreferences = create<JolfPreferencesState>((set, get) => {
 const BGM_MAX_GAIN = 0.2;
 const SFX_MAX_GAIN = 0.3;
 
+const BGM_PATH = 'assets/audio/bgm.mp3';
+
+let audioBridge: JolfAudioBridge | null = null;
+/** Volume pedido ao Veyvox; null quando a música está parada lá. */
+let bridgeMusicVolume: number | null = null;
+
+/** Dentro do Veyvox quem toca é ele; null volta aos elementos <audio> do jogo. */
+export function setAudioBridge(bridge: JolfAudioBridge | null): void {
+  audioBridge = bridge;
+  bridgeMusicVolume = null;
+  if (bridge) bgmEl?.pause();
+}
+
+/** O Veyvox já pausa e retoma sozinho com foco, aba oculta e "surdo". */
+function syncBridgeMusic(bridge: JolfAudioBridge, enabled: boolean, volume: number): void {
+  if (!enabled || volume <= 0.001) {
+    if (bridgeMusicVolume !== null) bridge.pauseMusic();
+    bridgeMusicVolume = null;
+    return;
+  }
+  const gain = Math.min(1, volume) * BGM_MAX_GAIN;
+  if (bridgeMusicVolume === null) {
+    if (!musicDownloadAllowed()) return;
+    bridge.playMusic(BGM_PATH, gain);
+  } else if (bridgeMusicVolume !== gain) {
+    bridge.setMusicVolume(gain);
+  }
+  bridgeMusicVolume = gain;
+}
+
 let bgmEl: HTMLAudioElement | null = null;
 let bgmFailed = false;
 
@@ -183,6 +213,10 @@ export function syncBackgroundMusic(opts: {
   volume: number;
   deafened?: boolean;
 }): void {
+  if (audioBridge) {
+    syncBridgeMusic(audioBridge, opts.enabled, opts.volume);
+    return;
+  }
   if (typeof Audio === 'undefined' || bgmFailed) return;
   // No celular a trilha continuaria tocando com a tela bloqueada ou em outro app.
   const shouldPlay =
@@ -193,7 +227,7 @@ export function syncBackgroundMusic(opts: {
   }
   if (!bgmEl) {
     if (!musicDownloadAllowed()) return;
-    bgmEl = createAudio('./assets/audio/bgm.mp3');
+    bgmEl = createAudio(`./${BGM_PATH}`);
     bgmEl.loop = true;
     bgmEl.preload = 'none';
     bgmEl.addEventListener('error', () => {
@@ -218,8 +252,9 @@ export function syncBackgroundMusic(opts: {
 }
 
 const SFX_PATHS = {
-  shot: './assets/audio/shot.wav',
-  hole: './assets/audio/hole.wav',
+  shot: 'assets/audio/shot.wav',
+  hole: 'assets/audio/hole.wav',
+  turn: 'assets/audio/turn.wav',
 } as const;
 
 type SfxKind = keyof typeof SFX_PATHS;
@@ -228,7 +263,7 @@ const sfxEls = new Map<SfxKind, HTMLAudioElement>();
 function sfxElement(kind: SfxKind): HTMLAudioElement {
   let el = sfxEls.get(kind);
   if (!el) {
-    el = createAudio(SFX_PATHS[kind]);
+    el = createAudio(`./${SFX_PATHS[kind]}`);
     el.preload = 'auto';
     sfxEls.set(kind, el);
   }
@@ -240,7 +275,7 @@ function sfxElement(kind: SfxKind): HTMLAudioElement {
  * elementos que já tocaram dentro de um. Chamar no primeiro toque.
  */
 export function unlockSfx(): void {
-  if (typeof Audio === 'undefined') return;
+  if (audioBridge || typeof Audio === 'undefined') return;
   for (const kind of Object.keys(SFX_PATHS) as SfxKind[]) {
     const el = sfxElement(kind);
     if (!el.paused) continue;
@@ -268,9 +303,14 @@ export function playSfx(
   kind: SfxKind,
   hostAudio?: { deafened: boolean; sfxVolume: number } | null,
 ): void {
-  if (typeof Audio === 'undefined') return;
   const prefs = useJolfPreferences.getState();
   if (!prefs.sfxEnabled || hostAudio?.deafened) return;
+  if (audioBridge) {
+    // O volume de efeitos do Veyvox é aplicado por ele.
+    audioBridge.playSfx(SFX_PATHS[kind], prefs.sfxVolume * SFX_MAX_GAIN);
+    return;
+  }
+  if (typeof Audio === 'undefined') return;
   const vol = Math.max(0, Math.min(1, prefs.sfxVolume * (hostAudio?.sfxVolume ?? 1))) * SFX_MAX_GAIN;
   if (vol <= 0.001) return;
   try {

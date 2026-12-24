@@ -7,6 +7,7 @@ import {
   movingWallSegment,
   NOTICE_PAUSE_MS,
   simulateShot,
+  TURN_TIMEOUT_MS,
   type Hole,
   type JolfNotice,
   type JolfShotEvent,
@@ -353,7 +354,10 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       applyTier(resolveTier());
       frameBudget.rewarm();
     });
-    const observer = new ResizeObserver(resize);
+    // Minimizado, o Veyvox deixa o jogo com tamanho zero: realocar o canvas à toa.
+    const observer = new ResizeObserver(() => {
+      if (mount.clientWidth > 0 && mount.clientHeight > 0) resize();
+    });
     observer.observe(mount);
 
     const configureLighting = (course: CourseScene, hole: Hole) => {
@@ -500,7 +504,25 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const queuedUsers = new Set<string>();
     const activeOtherUsers = new Set<string>();
 
-    renderer.setAnimationLoop(() => {
+    /**
+     * De volta à tela: se os outros já viram a última tacada e o tempo da vez
+     * está correndo, vai direto ao estado atual em vez de gastá-lo no replay.
+     */
+    const skipMissedShots = () => {
+      const snap = useJolfStore.getState().snapshot;
+      if (!snap) return;
+      const turnStartsAt = snap.turnDeadlineAt === null ? 0 : snap.turnDeadlineAt - TURN_TIMEOUT_MS;
+      if (turnStartsAt > Date.now() + state.serverClockOffsetMs) return;
+      state.handledShotId = Math.max(state.handledShotId, snap.lastShot?.id ?? 0);
+      state.handledNoticeId = Math.max(state.handledNoticeId, snap.lastNotice?.id ?? 0);
+      state.anim = null;
+      state.animQueue = [];
+      state.pendingNotice = null;
+      state.postShotHold = null;
+      state.trail.visible = false;
+    };
+
+    const renderFrame = () => {
       if (state.disposed || document.hidden) return;
       const t = clock.getElapsedTime();
       const rawDt = t - prevElapsed;
@@ -1155,6 +1177,18 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       }
 
       renderer.render(scene, camera);
+    };
+
+    // Fora da tela o jogo não desenha nada: a GPU fica para a chamada.
+    let onScreen = useJolfStore.getState().context?.visible !== false;
+    if (onScreen) renderer.setAnimationLoop(renderFrame);
+    const unsubscribeVisibility = useJolfStore.subscribe((s) => {
+      const next = s.context?.visible !== false;
+      if (next === onScreen) return;
+      onScreen = next;
+      if (next) skipMissedShots();
+      else onBlur();
+      renderer.setAnimationLoop(next ? renderFrame : null);
     });
 
     // --- Interação: mira por arrasto (botão esquerdo) + órbita (direito/fora da vez) + scroll zoom ---
@@ -1350,6 +1384,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       useJolfStore.getState().setCanvasMounted(false);
       observer.disconnect();
       unsubscribeGraphics();
+      unsubscribeVisibility();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);

@@ -191,6 +191,8 @@ export class StandaloneHostTransport implements JolfTransport {
       reducedMotion: false,
       audio: { deafened: false, sfxVolume: 0.8 },
       focused: true,
+      visible: true,
+      immersive: false,
       capabilities: { ranking: false, bots: true },
     };
 
@@ -492,6 +494,8 @@ export class StandaloneClientTransport implements JolfTransport {
                 reducedMotion: false,
                 audio: { deafened: false, sfxVolume: 0.8 },
                 focused: true,
+                visible: true,
+                immersive: false,
                 capabilities: { ranking: false, bots: true },
               };
               resolve(this.context);

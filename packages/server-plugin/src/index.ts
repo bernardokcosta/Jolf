@@ -134,6 +134,8 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
   const settleAttempts = new Map<string, number>();
   const settleGaveUp = new Set<string>();
   const botReadyAt = new Map<string, { revision: number; readyAt: number }>();
+  /** Último pedido de cada jogador por sala: quem fechou o jogo para de pedir. */
+  const lastSeen = new Map<string, Map<string, number>>();
 
   function assertRoomChannel(roomId: string, channelId: string): JolfMatch {
     const match = matches.get(roomId);
@@ -143,8 +145,15 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
     return match;
   }
 
+  function markSeen(roomId: string, userId: string): void {
+    let seen = lastSeen.get(roomId);
+    if (!seen) lastSeen.set(roomId, (seen = new Map()));
+    seen.set(userId, Date.now());
+  }
+
   function drop(match: JolfMatch): void {
     matches.delete(match.roomId);
+    lastSeen.delete(match.roomId);
     settleAttempts.delete(match.roomId);
     settleGaveUp.delete(match.roomId);
     botReadyAt.delete(match.roomId);
@@ -174,6 +183,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       const match = new JolfMatch(roomId, channelId, person, {
         now: () => Date.now(),
         present: (uid) => host.isUserInVoice(channelId, uid),
+        watching: (uid, sinceMs) => (lastSeen.get(roomId)?.get(uid) ?? 0) >= sinceMs,
         changed: (roomListChanged) => host.notifyChannel(channelId, roomId, roomListChanged),
         onFinish: (standings) => {
           settleAttempts.set(roomId, (settleAttempts.get(roomId) ?? 0) + 1);
@@ -234,12 +244,14 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
 
     getState(roomId, channelId, userId) {
       const match = assertRoomChannel(roomId, channelId);
+      markSeen(roomId, userId);
       return match.read(resolvePerson(host, channelId, userId));
     },
 
     handleCommand(roomId, channelId, userId, body) {
       const match = assertRoomChannel(roomId, channelId);
       const command = parseCommand(body, host.gameId);
+      markSeen(roomId, userId);
       let snapshot: JolfSnapshot;
       try {
         snapshot = match.command(resolvePerson(host, channelId, userId), command);
@@ -367,6 +379,7 @@ export function createGamePlugin(host: GameHostContext): VeyvoxGameServerPlugin 
       settleAttempts.clear();
       settleGaveUp.clear();
       botReadyAt.clear();
+      lastSeen.clear();
     },
   };
 }

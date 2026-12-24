@@ -1,6 +1,7 @@
 import { isJolfRejection, type JolfRejection, type JolfSnapshot } from '@jolf/engine';
 import {
   TransportError,
+  type JolfAudioBridge,
   type JolfCommandBody,
   type JolfHostContextState,
   type JolfRankingEntry,
@@ -12,8 +13,23 @@ import {
 /**
  * Bridge iframe <-> host do Veyvox, adaptada da bridge do Juno
  * (protocolVersion 1): api_request/api_response para state+command,
- * invalidação via ws do host, leave/minimize, storage e ranking.
+ * invalidação via ws do host, leave/minimize, storage, áudio e ranking.
+ *
+ * Visibilidade, teclado e tela só existem no Veyvox 1.18.4+: `features` do
+ * host:init diz o que dá para usar, e o mesmo pacote roda nos anteriores.
  */
+
+/**
+ * Teclas que o jogo usa. O Veyvox só entrega o teclado ao jogo depois de
+ * receber a lista, e avisa se o apertar-para-falar for uma delas.
+ */
+const GAME_KEY_CODES = ['KeyQ', 'KeyE', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyC', 'Escape'];
+
+interface HostFeatures {
+  visibility?: 1;
+  keyEvents?: 1;
+  presentation?: 1;
+}
 
 interface HostInitMessage {
   type: 'host:init';
@@ -33,7 +49,9 @@ interface HostInitMessage {
   reducedMotion: boolean;
   audio: { deafened: boolean; sfxVolume: number };
   focused: boolean;
+  visible?: boolean;
   capabilities: { ranking?: boolean; bots?: boolean };
+  features?: HostFeatures;
 }
 
 /** O ranking do host traz `user.avatar` cru: nome de arquivo enviado ou URL. */
@@ -52,6 +70,8 @@ type HostMessage =
   | { type: 'host:ws_invalidated'; channelId: string; gameId: string; roomId?: string }
   | { type: 'host:audio_changed'; deafened: boolean; sfxVolume: number }
   | { type: 'host:focus_changed'; focused: boolean }
+  | { type: 'host:visibility_changed'; visible: boolean }
+  | { type: 'host:presentation_changed'; immersive: boolean }
   | { type: 'host:locale_changed'; locale: string }
   | {
       type: 'host:api_response';
@@ -85,6 +105,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 export class VeyvoxBridgeTransport implements JolfTransport {
   readonly mode = 'veyvox' as const;
   private context: JolfHostContextState | null = null;
+  private features: HostFeatures = {};
+  private relayingKeys = false;
   private readyPromise: Promise<JolfHostContextState>;
   private resolveReady!: (ctx: JolfHostContextState) => void;
   private rejectReady!: (err: Error) => void;
@@ -121,6 +143,7 @@ export class VeyvoxBridgeTransport implements JolfTransport {
 
     switch (msg.type) {
       case 'host:init': {
+        this.features = msg.features ?? {};
         this.context = {
           mode: 'veyvox',
           userId: msg.user.id,
@@ -134,18 +157,21 @@ export class VeyvoxBridgeTransport implements JolfTransport {
           reducedMotion: msg.reducedMotion,
           audio: { ...msg.audio },
           focused: msg.focused,
+          visible: msg.visible !== false,
+          immersive: false,
           capabilities: {
             ranking: msg.capabilities.ranking === true,
             bots: msg.capabilities.bots === true,
           },
         };
+        if (this.features.keyEvents) this.startKeyRelay();
         this.resolveReady(this.context);
         this.emitContext();
         break;
       }
       case 'host:ws_invalidated': {
         if (this.context && (!msg.roomId || msg.roomId === this.context.roomId)) {
-          for (const listener of this.invalidationListeners) listener();
+          this.emitInvalidated();
         }
         break;
       }
@@ -162,6 +188,23 @@ export class VeyvoxBridgeTransport implements JolfTransport {
       case 'host:focus_changed': {
         if (this.context) {
           this.context = { ...this.context, focused: msg.focused };
+          this.emitContext();
+          // O foco também volta quando a chamada reconecta, e os avisos de
+          // jogada enviados durante a queda se perderam.
+          if (msg.focused) this.emitInvalidated();
+        }
+        break;
+      }
+      case 'host:visibility_changed': {
+        if (this.context) {
+          this.context = { ...this.context, visible: msg.visible };
+          this.emitContext();
+        }
+        break;
+      }
+      case 'host:presentation_changed': {
+        if (this.context && this.context.immersive !== msg.immersive) {
+          this.context = { ...this.context, immersive: msg.immersive };
           this.emitContext();
         }
         break;
@@ -194,6 +237,27 @@ export class VeyvoxBridgeTransport implements JolfTransport {
         break;
       }
     }
+  };
+
+  private emitInvalidated(): void {
+    for (const listener of this.invalidationListeners) listener();
+  }
+
+  /**
+   * Com o teclado no jogo, o navegador não mostra as teclas ao Veyvox: sem
+   * repassar todas, o apertar-para-falar para de funcionar.
+   */
+  private startKeyRelay(): void {
+    this.post({ type: 'game:set_keys', codes: GAME_KEY_CODES });
+    if (this.relayingKeys) return;
+    this.relayingKeys = true;
+    this.hostWindow.addEventListener('keydown', this.relayKey, true);
+    this.hostWindow.addEventListener('keyup', this.relayKey, true);
+  }
+
+  private readonly relayKey = (event: KeyboardEvent): void => {
+    if (event.repeat || !event.code) return;
+    this.post({ type: 'game:key_event', code: event.code, down: event.type === 'keydown' });
   };
 
   private emitContext(): void {
@@ -248,6 +312,20 @@ export class VeyvoxBridgeTransport implements JolfTransport {
       return Promise.resolve();
     },
   };
+
+  readonly audio: JolfAudioBridge = {
+    playSfx: (assetPath, volume) => this.post({ type: 'game:audio_play_sfx', assetPath, volume }),
+    playMusic: (assetPath, volume) =>
+      this.post({ type: 'game:audio_music_play', assetPath, volume, loop: true }),
+    setMusicVolume: (volume) => this.post({ type: 'game:audio_music_volume', volume }),
+    pauseMusic: () => this.post({ type: 'game:audio_music_pause' }),
+  };
+
+  setPresentation(keepAwake: boolean): void {
+    if (!this.features.presentation) return;
+    // Os dois formatos de tela funcionam, então a orientação fica com o jogador.
+    this.post({ type: 'game:set_presentation', immersive: true, orientation: 'any', keepAwake });
+  }
 
   ready(): Promise<JolfHostContextState> {
     return this.readyPromise;
@@ -309,6 +387,8 @@ export class VeyvoxBridgeTransport implements JolfTransport {
     if (this.disposed) return;
     this.disposed = true;
     this.hostWindow.removeEventListener('message', this.handleMessage);
+    this.hostWindow.removeEventListener('keydown', this.relayKey, true);
+    this.hostWindow.removeEventListener('keyup', this.relayKey, true);
     for (const [, pending] of this.pendingApi) {
       clearTimeout(pending.timer);
       pending.reject(new TransportError('Transport disposed', 0));

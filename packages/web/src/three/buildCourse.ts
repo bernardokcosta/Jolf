@@ -71,6 +71,12 @@ export function preloadCourseTextures(): void {
   preloadPbrTextures();
 }
 
+/**
+ * Peça plana vista dos dois lados. Sem `forceSinglePass`, o three desenha a
+ * transparente duas vezes e recalcula o shader dela em todo quadro.
+ */
+const FLAT_TWO_SIDED = { side: THREE.DoubleSide, forceSinglePass: true } as const;
+
 function stdMat(opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02, ...opts });
 }
@@ -306,7 +312,7 @@ export interface CourseScene {
   portalDiscs: THREE.Mesh[];
   /** Anéis pulsantes de campos magnéticos / poços gravitacionais. */
   magnetRings: { mesh: THREE.Mesh; attract: boolean; phase: number }[];
-  /** Texturas de faixas turbo (animar offset.x para efeito de velocidade). */
+  /** Texturas de faixas turbo (animar offset.x para efeito de velocidade), só deste campo. */
   boostTextures: THREE.Texture[];
   /** Texturas de água (animar offset). */
   waterTextures: THREE.Texture[];
@@ -326,7 +332,9 @@ export interface CourseScene {
   floatingPylons: THREE.Object3D[];
 }
 
+let cachedBoostTex: THREE.CanvasTexture | null = null;
 function buildBoostTexture(): THREE.CanvasTexture | null {
+  if (cachedBoostTex) return cachedBoostTex;
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = 256;
@@ -366,10 +374,14 @@ function buildBoostTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  cachedBoostTex = tex;
   return tex;
 }
 
+const portalTexCache = new Map<number, THREE.CanvasTexture>();
 function buildPortalTexture(hexColor: number): THREE.CanvasTexture | null {
+  const cached = portalTexCache.get(hexColor);
+  if (cached) return cached;
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = 256;
@@ -408,6 +420,7 @@ function buildPortalTexture(hexColor: number): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  portalTexCache.set(hexColor, tex);
   return tex;
 }
 
@@ -1332,7 +1345,7 @@ export function buildCourse(hole: Hole): CourseScene {
       map: loadTex('sprites/fan_blades.webp'),
       transparent: true,
       alphaTest: 0.3,
-      side: THREE.DoubleSide,
+      ...FLAT_TWO_SIDED,
     });
     const fanArrowGeo = new THREE.PlaneGeometry(1.05, 1.05);
     const fanArrowMat = new THREE.MeshBasicMaterial({
@@ -1580,7 +1593,7 @@ export function buildCourse(hole: Hole): CourseScene {
           color: hex,
           transparent: true,
           opacity: 0.2,
-          side: THREE.DoubleSide,
+          ...FLAT_TWO_SIDED,
           depthWrite: false,
         }),
       );
@@ -1598,7 +1611,7 @@ export function buildCourse(hole: Hole): CourseScene {
           color: hex,
           transparent: true,
           opacity: 0.7,
-          side: THREE.DoubleSide,
+          ...FLAT_TWO_SIDED,
           depthWrite: false,
         }),
       );
@@ -1618,7 +1631,7 @@ export function buildCourse(hole: Hole): CourseScene {
             color: ringHex,
             transparent: true,
             opacity: 0.75,
-            side: THREE.DoubleSide,
+            ...FLAT_TWO_SIDED,
             depthWrite: false,
           }),
         );
@@ -1663,10 +1676,15 @@ export function buildCourse(hole: Hole): CourseScene {
       const isHoriz = Math.abs(boost.dir.x) >= Math.abs(boost.dir.z);
       const len = isHoriz ? bw2 : bd2;
       const wid = isHoriz ? bd2 : bw2;
-      const tex = buildBoostTexture();
-      if (tex) {
-        tex.repeat.set(Math.max(1, len / 2.2), 1);
-        boostTextures.push(tex);
+      // Mesma imagem para todas; só a repetição é de cada tamanho de faixa.
+      const repeat = Math.max(1, len / 2.2);
+      let tex = boostTextures.find((other) => other.repeat.x === repeat) ?? null;
+      if (!tex) {
+        tex = buildBoostTexture()?.clone() ?? null;
+        if (tex) {
+          tex.repeat.set(repeat, 1);
+          boostTextures.push(tex);
+        }
       }
       const pad = new THREE.Mesh(
         new THREE.PlaneGeometry(len, wid),
@@ -1718,7 +1736,7 @@ export function buildCourse(hole: Hole): CourseScene {
             color: 0xffffff,
             transparent: true,
             opacity: 0.92,
-            side: THREE.DoubleSide,
+            ...FLAT_TWO_SIDED,
             depthWrite: false,
           }),
         );
@@ -1833,7 +1851,7 @@ export function buildCourse(hole: Hole): CourseScene {
         color: palette.isNight ? 0x45f7d6 : 0xfde047,
         transparent: true,
         opacity: 0.42,
-        side: THREE.DoubleSide,
+        ...FLAT_TWO_SIDED,
         depthWrite: false,
       }),
     );
@@ -2155,6 +2173,10 @@ export function buildCourse(hole: Hole): CourseScene {
     ...floatingPylons,
   ]);
   if (flagGroup) dynamic.add(flagGroup);
+  // Peças animadas se movem inteiras: dentro de cada uma dá para juntar também.
+  for (const part of [...sweepers.map((s) => s.group), ...movingWalls.map((m) => m.mesh), ...windmillSails]) {
+    batchStaticMeshes(part, new Set());
+  }
   batchStaticMeshes(group, dynamic);
 
   return {

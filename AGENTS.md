@@ -24,6 +24,7 @@ packages/web/           — React 19 + Vite + Tailwind 3 + Zustand 5 + Three.js 
                           src/transport/veyvoxBridge.ts  (opaque iframe postMessage bridge)
                           src/transport/localTransport.ts (standalone solo vs bot, in-browser engine)
 scripts/pack-plugin.mjs — Deterministic USTAR/PAX .tar.gz packager + manifest.json updater
+scripts/perf/           — Fake Veyvox host + Chrome driver: run.mjs (before/after table), looks.mjs (pixel diff), play.mjs (full match)
 manifest.json           — Veyvox GameManifest v1 pointer (URL + SHA-256 + sizeBytes)
 assets/                 — source art; the served copy lives in packages/web/public/assets
 ```
@@ -47,6 +48,10 @@ assets/                 — source art; the served copy lives in packages/web/pu
 - **Layout has two axes: size and pointer.** `useCompactLayout` (and the `compact:` Tailwind screen, keep both queries equal) picks the phone HUD; `useTouchInput` / `coarse:` picks touch controls and 44px targets. A tablet is touch but not compact. Panels must scroll inside the screen (`ModalFrame`), and small text uses rem, not px, so it scales on large monitors.
 - **Collision size = drawn size.** `WALL_HALF_WIDTH`, `GATE_HALF_WIDTH`, `SWEEPER_*` in `simulate.ts` are shared with the renderer; change the shape in one place only. Fixed pieces go through `collideStatic` (deepest contact first), never a per-wall loop, or wall seams deflect the ball again.
 - **Hats are cosmetic but must not cross pieces.** `hatClearance.ts` folds the brim in the vertex shader; a new solid obstacle needs an entry in `collectHatPlanes`.
+- **The render loop skips frames on purpose.** `FramePacer` (`framePacing.ts`) draws every monitor frame only while the ball, camera, aim or an effect moves; moving obstacles get at least 60/s and pure scenery 30/s. New input or state that must show at once calls `wake()` in `GameCanvas`; a new continuous animation the player follows goes into `busy`.
+- **The shadow map is refreshed by hand** (`shadowMap.autoUpdate = false`): anything new that moves a shadow caster sets `shadowDirty`.
+- **The next hole is built, compiled and uploaded during the pause that closes the current one** (`prepareUpcoming`), and the old one is disposed a frame after the swap, because disposing first would throw away the shaders both share. Course textures are cached and never disposed; the exception is `boostTextures`.
+- **Flat transparent two-sided pieces need `forceSinglePass: true`,** or three draws them twice and recomputes their shader key every frame.
 - **`pointercancel` never shoots.** In `GameCanvas`, only `pointerup` of the aiming pointer fires; a second finger or a system gesture drops the aim.
 - **Bots in local/standalone mode think in `bot.worker.ts`,** with a same-thread fallback in `BotThinker`.
 

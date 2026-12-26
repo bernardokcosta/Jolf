@@ -73,10 +73,19 @@ function hash2(ix: number, iy: number, seed: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
+/** O mesmo que `((x % period) + period) % period`, sem as duas divisões no caso comum. */
+function wrap(x: number, period: number): number {
+  if (x >= 0 && x < period) {
+    const shifted = x + period - period;
+    return shifted < period ? shifted : 0;
+  }
+  return ((x % period) + period) % period;
+}
+
 /** Value noise periódico 2D (tileável perfeitamente em [0, period)). */
 function tileNoise(u: number, v: number, periodX: number, periodY: number, seed: number): number {
-  const x = ((u * periodX) % periodX + periodX) % periodX;
-  const y = ((v * periodY) % periodY + periodY) % periodY;
+  const x = wrap(u * periodX, periodX);
+  const y = wrap(v * periodY, periodY);
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
   const x1 = (x0 + 1) % periodX;
@@ -114,8 +123,8 @@ function tileFbm(u: number, v: number, basePeriodX: number, basePeriodY: number,
 
 /** Worley / Voronoi periódico 2D: retorna [f1, f2 - f1] (distância ao centro e distância à borda). */
 function tileWorley(u: number, v: number, cellsX: number, cellsY: number, seed: number): [number, number] {
-  const gx = ((u * cellsX) % cellsX + cellsX) % cellsX;
-  const gy = ((v * cellsY) % cellsY + cellsY) % cellsY;
+  const gx = wrap(u * cellsX, cellsX);
+  const gy = wrap(v * cellsY, cellsY);
   const ix = Math.floor(gx);
   const iy = Math.floor(gy);
   let f1 = 10;
@@ -127,7 +136,7 @@ function tileWorley(u: number, v: number, cellsX: number, cellsY: number, seed: 
       const cx = (ix + dx + cellsX) % cellsX;
       const px = ix + dx + 0.15 + 0.7 * hash2(cx, cy, seed);
       const py = iy + dy + 0.15 + 0.7 * hash2(cx, cy, seed + 17);
-      const d = Math.hypot(px - gx, py - gy);
+      const d = Math.sqrt((px - gx) * (px - gx) + (py - gy) * (py - gy));
       if (d < f1) {
         f2 = f1;
         f1 = d;
@@ -164,10 +173,17 @@ function makeTexFromImageData(
   return tex;
 }
 
-/** Converte um heightfield tileável [0..1] em tangent-space Normal Map RGB (Sobel 3x3). */
-function heightToNormalData(height: Float32Array, w: number, h: number, strength: number): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(w * h * 4);
-  for (let y = 0; y < h; y++) {
+/** Converte linhas de um heightfield tileável [0..1] em tangent-space Normal Map RGB (Sobel 3x3). */
+function heightToNormalRows(
+  out: Uint8ClampedArray,
+  height: Float32Array,
+  w: number,
+  h: number,
+  strength: number,
+  fromRow: number,
+  toRow: number,
+): void {
+  for (let y = fromRow; y < toRow; y++) {
     const ym = (y - 1 + h) % h;
     const yp = (y + 1) % h;
     for (let x = 0; x < w; x++) {
@@ -186,7 +202,7 @@ function heightToNormalData(height: Float32Array, w: number, h: number, strength
       const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
       const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
       const nz = 1.0;
-      const invLen = 1 / Math.hypot(dx, dy, nz);
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + nz * nz);
 
       const idx = (y * w + x) * 4;
       out[idx] = clamp255((-dx * invLen * 0.5 + 0.5) * 255);
@@ -195,26 +211,81 @@ function heightToNormalData(height: Float32Array, w: number, h: number, strength
       out[idx + 3] = 255;
     }
   }
-  return out;
 }
 
-function buildSurface(id: PbrSurfaceId): PbrTextureSet | null {
-  if (!hasCanvas2D()) return null;
+/** Textura em construção: avança algumas linhas por vez para não prender a página. */
+interface SurfaceJob {
+  id: PbrSurfaceId;
+  size: number;
+  /** Próxima linha; de `size` a `2 * size` são as do normal map. */
+  row: number;
+  albedo: Uint8ClampedArray;
+  rough: Uint8ClampedArray;
+  normal: Uint8ClampedArray;
+  height: Float32Array;
+  normalStrength: number;
+}
 
+const ROWS_PER_STEP = 16;
+
+function startSurface(id: PbrSurfaceId): SurfaceJob {
   const size =
     id === 'grassA' || id === 'grassB'
       ? 512
       : id === 'bumper' || id === 'pastelWall' || id === 'bark' || id === 'foliage' || id === 'rock'
         ? 256
         : 384;
+  return {
+    id,
+    size,
+    row: 0,
+    albedo: new Uint8ClampedArray(size * size * 4),
+    rough: new Uint8ClampedArray(size * size * 4),
+    normal: new Uint8ClampedArray(size * size * 4),
+    height: new Float32Array(size * size),
+    normalStrength: 2.4,
+  };
+}
+
+/** Avança um passo; devolve true quando todas as linhas estão prontas. */
+function advanceSurface(job: SurfaceJob): boolean {
+  const { size, row } = job;
+  if (row < size) {
+    paintRows(job, row, Math.min(size, row + ROWS_PER_STEP));
+  } else {
+    const from = row - size;
+    heightToNormalRows(job.normal, job.height, size, size, job.normalStrength, from, Math.min(size, from + ROWS_PER_STEP));
+  }
+  job.row += ROWS_PER_STEP;
+  return job.row >= size * 2;
+}
+
+function finishSurface(job: SurfaceJob): PbrTextureSet | null {
+  const map = makeTexFromImageData(job.size, job.size, job.albedo, true);
+  const normalMap = makeTexFromImageData(job.size, job.size, job.normal, false);
+  const roughnessMap = makeTexFromImageData(job.size, job.size, job.rough, false);
+  return map && normalMap && roughnessMap ? { map, normalMap, roughnessMap } : null;
+}
+
+/** Textura que o pré-aquecimento deixou pela metade. */
+let currentJob: SurfaceJob | null = null;
+
+/** Gera de uma vez, aproveitando o que o pré-aquecimento já tiver feito dela. */
+function buildSurface(id: PbrSurfaceId): PbrTextureSet | null {
+  if (!hasCanvas2D()) return null;
+  const job = currentJob?.id === id ? currentJob : startSurface(id);
+  if (job === currentJob) currentJob = null;
+  while (!advanceSurface(job));
+  return finishSurface(job);
+}
+
+function paintRows(job: SurfaceJob, fromRow: number, toRow: number): void {
+  const { id, size, albedo, rough, height } = job;
   const w = size;
   const h = size;
-  const albedo = new Uint8ClampedArray(w * h * 4);
-  const rough = new Uint8ClampedArray(w * h * 4);
-  const height = new Float32Array(w * h);
-  let normalStrength = 2.4;
+  let normalStrength = job.normalStrength;
 
-  for (let y = 0; y < h; y++) {
+  for (let y = fromRow; y < toRow; y++) {
     const v = y / h;
     for (let x = 0; x < w; x++) {
       const u = x / w;
@@ -515,14 +586,7 @@ function buildSurface(id: PbrSurfaceId): PbrTextureSet | null {
       height[idx] = hVal;
     }
   }
-
-  const normalData = heightToNormalData(height, w, h, normalStrength);
-  const map = makeTexFromImageData(w, h, albedo, true);
-  const normalMap = makeTexFromImageData(w, h, normalData, false);
-  const roughnessMap = makeTexFromImageData(w, h, rough, false);
-  if (!map || !normalMap || !roughnessMap) return null;
-
-  return { map, normalMap, roughnessMap };
+  job.normalStrength = normalStrength;
 }
 
 /**
@@ -575,37 +639,51 @@ export function getPbrTextureSet(
   return variant;
 }
 
-let preloadStarted = false;
+const ALL_SURFACES: readonly PbrSurfaceId[] = [
+  'grassA',
+  'grassB',
+  'dirtSide',
+  'woodPlanks',
+  'stoneWall',
+  'pastelWall',
+  'sand',
+  'ice',
+  'water',
+  'bumper',
+  'teeMat',
+  'rock',
+  'bark',
+  'foliage',
+];
 
-/** Pré-aquece o cache procedural em fatias ociosas (1 textura por tick) para nunca travar o menu! */
+/** Gera texturas por até `budgetMs`; devolve true quando não falta nenhuma. */
+export function warmPbrTextures(budgetMs: number): boolean {
+  if (!hasCanvas2D()) return true;
+  const until = performance.now() + budgetMs;
+  for (const id of ALL_SURFACES) {
+    while (!pbrBaseCache.has(id)) {
+      if (performance.now() >= until) return false;
+      if (currentJob?.id !== id) currentJob = startSurface(id);
+      if (advanceSurface(currentJob)) {
+        pbrBaseCache.set(id, finishSurface(currentJob));
+        currentJob = null;
+      }
+    }
+  }
+  return true;
+}
+
+let preloadStarted = false;
+/** Fatia de trabalho do pré-aquecimento: cabe num quadro de 60 Hz. */
+const PRELOAD_SLICE_MS = 6;
+
+/** Pré-aquece o cache procedural em fatias curtas e ociosas para nunca travar o menu! */
 export function preloadPbrTextures(): void {
   if (preloadStarted || typeof document === 'undefined' || !hasCanvas2D()) return;
   preloadStarted = true;
-  const ids: PbrSurfaceId[] = [
-    'grassA',
-    'grassB',
-    'dirtSide',
-    'woodPlanks',
-    'stoneWall',
-    'pastelWall',
-    'sand',
-    'ice',
-    'water',
-    'bumper',
-    'teeMat',
-    'rock',
-    'bark',
-    'foliage',
-  ];
-  let idx = 0;
   const scheduleNext = () => {
-    if (idx >= ids.length) return;
     const run = () => {
-      const id = ids[idx++];
-      if (id && !pbrBaseCache.has(id)) {
-        getPbrTextureSet(id, 1, 1);
-      }
-      if (idx < ids.length) scheduleNext();
+      if (!warmPbrTextures(PRELOAD_SLICE_MS)) scheduleNext();
     };
     const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
       .requestIdleCallback;

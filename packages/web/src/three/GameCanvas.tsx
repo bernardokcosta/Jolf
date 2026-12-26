@@ -21,7 +21,9 @@ import { useJolfStore } from '../stores/jolfStore';
 import { playSfx, useJolfPreferences } from '../stores/jolfPreferences';
 import { buildCourse, type CourseScene } from './buildCourse';
 import { followFraming, overviewDistance } from './cameraFraming';
+import { FramePacer, type Motion } from './framePacing';
 import { attachHatClearance, updateHatClearance, type HatClearance, type HatNeighbor } from './hatClearance';
+import { warmPbrTextures } from './proceduralTextures';
 import { FrameBudget, guessInitialTier, TIER_SETTINGS, type GraphicsTier } from './quality';
 import { buildStudioEnvMap } from './studioEnv';
 import { ORBIT_RAD_PER_PX, TouchGesture } from './touchGesture';
@@ -53,11 +55,21 @@ const SEAT_OFFSETS: [number, number][] = [
   [-0.34, -0.22],
   [0, 0.42],
 ];
+const NO_OFFSET: [number, number] = [0, 0];
 const TRAIL_MAX = 28;
 /** Gravidade visual (u/s²) da bola ao cair da borda de um morro. */
 const FALL_GRAVITY = 26;
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 1.85;
+/** Fatia das texturas enquanto não há campo na tela: menor, o campo demora mais a aparecer. */
+const FIRST_TEXTURES_SLICE_MS = 40;
+/** Depois disso o primeiro campo aparece mesmo com shader ainda compilando. */
+const FIRST_SHADERS_MAX_MS = 4000;
+/** Idade máxima do mapa de sombra (~60 e ~30 por segundo, com folga para o relógio). */
+const OBSTACLE_SHADOW_MS = 15;
+const DECOR_SHADOW_MS = 31;
+/** Câmera a menos de 5 mm do destino (ao quadrado) conta como parada. */
+const CAMERA_REST_SQ = 0.005 ** 2;
 /** Largura mínima da etiqueta de nome na tela, em px CSS. */
 const MIN_LABEL_PX = 116;
 const LABEL_WIDTH = 1.55;
@@ -157,6 +169,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // O laço decide quando refazer o mapa; sem isto seria em todo quadro.
+    renderer.shadowMap.autoUpdate = false;
     // Neutral preserva a saturação das paletas (ACES lavava grama e céu para cinza).
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 0.94;
@@ -177,6 +191,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       envRT.dispose();
       envRT = buildStudioEnvMap(renderer);
       scene.environment = envRT.texture;
+      shadowDirty = true;
+      wake();
     };
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
@@ -228,6 +244,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
+        // Plano: uma passada basta, e a segunda faria o three rever o shader a cada quadro.
+        forceSinglePass: true,
         depthWrite: false,
       }),
     );
@@ -308,8 +326,21 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     };
     threeRef.current = state;
 
+    const pacer = new FramePacer();
+    /** Uma bola, o campo ou a luz mudou: a sombra precisa acompanhar neste quadro. */
+    let shadowDirty = true;
+    let shadowAt = -Infinity;
+    /** O que se mexia no último quadro desenhado: decide a pressa do próximo. */
+    let motion: Motion = 'full';
+    let pacedBefore = false;
+    /** Algo mudou (entrada, estado, tamanho): desenha já no próximo quadro do monitor. */
+    const wake = () => {
+      motion = 'full';
+    };
+
     let framing = followFraming(1);
     const resize = () => {
+      wake();
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       renderer.setSize(w, h);
@@ -343,6 +374,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         sun.shadow.map?.dispose();
         sun.shadow.map = null;
       }
+      shadowDirty = true;
       // Subir de nível só devolve o verniz no próximo buraco (material é por buraco).
       if (state.course) applyClearcoat(state.course.group);
       resize();
@@ -389,31 +421,82 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       scene.fog = new THREE.Fog(p.fog, 80, 210);
       applyClearcoat(course.group);
       frameBudget.rewarm();
+      shadowDirty = true;
+    };
+
+    /** Próximo buraco, preparado aos poucos na pausa que fecha o atual. */
+    let upcoming: { key: string; hole: Hole; built: CourseScene; step: 'compile' | 'warm' | 'ready' } | null = null;
+    /** Campo que saiu da cena; sai da memória no quadro seguinte ao da troca. */
+    let retired: CourseScene | null = null;
+    /** O primeiro campo só aparece com os shaders prontos, sem prender a página. */
+    let firstShaders: 'pending' | 'compiling' | 'ready' = 'pending';
+    let firstShadersAt = 0;
+
+    const shadersReady = () =>
+      (renderer.info.programs as unknown as { isReady(): boolean }[] | null)?.every((p) => p.isReady()) ?? true;
+
+    /**
+     * Desenha o campo novo recortado em um pixel, por baixo do quadro normal: a
+     * geometria e a sombra dele vão para a placa antes da troca, não durante.
+     */
+    const warmUp = (group: THREE.Group, current: THREE.Group) => {
+      const culled: THREE.Object3D[] = [];
+      group.traverse((obj) => {
+        if (obj.frustumCulled) culled.push(obj);
+        obj.frustumCulled = false;
+      });
+      scene.add(group);
+      current.visible = false;
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.shadowMap.needsUpdate = true;
+      renderer.render(scene, camera);
+      renderer.setScissorTest(false);
+      current.visible = true;
+      scene.remove(group);
+      for (const obj of culled) obj.frustumCulled = true;
+      shadowDirty = true;
+    };
+
+    /** Um passo por quadro, para nenhum deles pesar. */
+    const prepareUpcoming = (key: string, seed: string, holeIndex: number, current: THREE.Group) => {
+      if (upcoming?.key !== key) {
+        if (upcoming) disposeCourse(upcoming.built);
+        const hole = generateHole(seed, holeIndex).hole;
+        const built = buildCourse(hole);
+        applyClearcoat(built.group);
+        upcoming = { key, hole, built, step: 'compile' };
+      } else if (upcoming.step === 'compile') {
+        renderer.compile(upcoming.built.group, camera, scene);
+        upcoming.step = 'warm';
+      } else if (upcoming.step === 'warm' && shadersReady()) {
+        warmUp(upcoming.built.group, current);
+        upcoming.step = 'ready';
+      }
+    };
+
+    /** Troca o campo em cena. O antigo só é solto depois: os dois dividem shaders. */
+    const showCourse = (key: string, holeIndex: number, hole: Hole, built: CourseScene) => {
+      if (state.course) {
+        scene.remove(state.course.group);
+        if (retired) disposeCourse(retired);
+        retired = state.course;
+      }
+      scene.add(built.group);
+      configureLighting(built, hole);
+      state.flagBaseY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
+      state.course = { ...built, hole, key, holeIndex, builtAt: performance.now() };
     };
 
     const rebuildTo = (snapNow: JolfSnapshot) => {
       if (!snapNow.holeSeed) return;
       const key = `${snapNow.holeSeed}:${snapNow.holeIndex}`;
-      if (state.course) {
-        scene.remove(state.course.group);
-        disposeGroup(state.course.group);
-      }
-      const hole = generateHole(snapNow.holeSeed, snapNow.holeIndex).hole;
-      const built = buildCourse(hole);
-      scene.add(built.group);
-      configureLighting(built, hole);
-      // Inclui mira e rastro, ainda invisíveis: senão o shader deles compila (e trava)
-      // bem na primeira mira e na primeira tacada.
-      renderer.compile(scene, camera);
-      const cupY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
-      state.flagBaseY = cupY;
-      state.course = {
-        ...built,
-        hole,
-        key,
-        holeIndex: snapNow.holeIndex,
-        builtAt: performance.now(),
-      };
+      const prepared = upcoming?.key === key ? upcoming : null;
+      if (upcoming && !prepared) disposeCourse(upcoming.built);
+      upcoming = null;
+      const hole = prepared?.hole ?? generateHole(snapNow.holeSeed, snapNow.holeIndex).hole;
+      showCourse(key, snapNow.holeIndex, hole, prepared?.built ?? buildCourse(hole));
+      const cupY = state.flagBaseY;
       // Orienta a câmera olhando do tee em direção geral ao cup!
       const dx = hole.cup.pos.x - hole.tee.x;
       const dz = hole.cup.pos.z - hole.tee.z;
@@ -503,6 +586,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const otherAnimPos = new Map<string, Point2>();
     const queuedUsers = new Set<string>();
     const activeOtherUsers = new Set<string>();
+    const hatNeighborPool: HatNeighbor[] = [];
+    const hatNeighbors: HatNeighbor[] = [];
+    const offsetByUser = new Map<string, [number, number]>();
 
     /**
      * De volta à tela: se os outros já viram a última tacada e o tempo da vez
@@ -522,12 +608,39 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       state.trail.visible = false;
     };
 
-    const renderFrame = () => {
+    const frustum = new THREE.Frustum();
+    const viewProjection = new THREE.Matrix4();
+    const obstacleBounds = new THREE.Sphere();
+    /** Varredor ou portão dentro do enquadramento atual. */
+    const obstacleInView = (course: NonNullable<typeof state.course>): boolean => {
+      if (course.sweepers.length === 0 && course.movingWalls.length === 0) return false;
+      frustum.setFromProjectionMatrix(
+        viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      );
+      for (const { group, sweeper } of course.sweepers) {
+        obstacleBounds.center.copy(group.position);
+        obstacleBounds.radius = sweeper.length + 0.8;
+        if (frustum.intersectsSphere(obstacleBounds)) return true;
+      }
+      for (const { mesh, wall } of course.movingWalls) {
+        obstacleBounds.center.copy(mesh.position);
+        obstacleBounds.radius = wall.halfLength + 0.8;
+        if (frustum.intersectsSphere(obstacleBounds)) return true;
+      }
+      return false;
+    };
+
+    const renderFrame = (frameTime: number) => {
       if (state.disposed || document.hidden) return;
+      // O intervalo até um quadro espaçado de propósito não diz nada sobre a máquina.
+      const paced = pacedBefore || motion !== 'full';
+      pacedBefore = motion !== 'full';
+      if (!pacer.shouldDraw(frameTime, motion)) return;
       const t = clock.getElapsedTime();
       const rawDt = t - prevElapsed;
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
       if (
+        !paced &&
         frameBudget.sample(rawDt * 1000) &&
         useJolfPreferences.getState().graphics === 'auto' &&
         tier !== 'low'
@@ -594,23 +707,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       if (previewCourseId && previewCourseId >= 1 && previewCourseId <= COURSES_100.length) {
         const previewKey = `preview:${previewCourseId}`;
         if (state.course?.key !== previewKey) {
-          if (state.course) {
-            scene.remove(state.course.group);
-            disposeGroup(state.course.group);
-          }
-          const bp = COURSES_100[previewCourseId - 1]!;
-          const hole = buildBlueprintHole(bp).hole;
-          const built = buildCourse(hole);
-          scene.add(built.group);
-          configureLighting(built, hole);
-          state.flagBaseY = heightAt(hole, hole.cup.pos.x, hole.cup.pos.z);
-          state.course = {
-            ...built,
-            hole,
-            key: previewKey,
-            holeIndex: previewCourseId,
-            builtAt: performance.now(),
-          };
+          const hole = buildBlueprintHole(COURSES_100[previewCourseId - 1]!).hole;
+          showCourse(previewKey, previewCourseId, hole, buildCourse(hole));
           state.camYaw = -0.62;
           state.camZoom = 0.92;
           state.camInitialized = true;
@@ -623,7 +721,14 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         !state.postShotHold &&
         state.course?.key !== desiredKey
       ) {
+        // Quem abre o jogo com a partida andando espera as texturas em fatias, sem a página parar.
+        if (!state.course && !warmPbrTextures(FIRST_TEXTURES_SLICE_MS)) return;
         rebuildTo(snap);
+      } else if (retired) {
+        disposeCourse(retired);
+        retired = null;
+      } else if (state.postShotHold && state.course && snap?.holeSeed && desiredKey && state.course.key !== desiredKey) {
+        prepareUpcoming(desiredKey, snap.holeSeed, snap.holeIndex, state.course.group);
       }
 
       const course = state.course;
@@ -743,6 +848,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       let shooterFocusPos: Point2 | null = null;
       let currentPlayerFocusPos: Point2 | null = null;
       let minDistToCup = Infinity;
+      let falling = false;
+      let settling = false;
 
       if (snap && course) {
         let animPos: Point2 | null = null;
@@ -886,17 +993,24 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
               queuedUsers.has(p.userId);
             if (!busy) {
               if (p.holedHole || p.pickedUpHole) state.holedUsers.add(p.userId);
-              state.ballCache.set(p.userId, { ...p.ball });
+              const cached = state.ballCache.get(p.userId);
+              if (cached) {
+                cached.x = p.ball.x;
+                cached.z = p.ball.z;
+              } else {
+                state.ballCache.set(p.userId, { ...p.ball });
+              }
             }
           }
         }
 
+        const shownBefore = countVisible(state.balls);
         for (const mesh of state.balls.values()) mesh.visible = false;
         for (const sh of state.ballShadows.values()) sh.visible = false;
         for (const hat of state.ballHats.values()) hat.visible = false;
         for (const lbl of state.ballLabels.values()) lbl.visible = false;
 
-        const offsetByUser = coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers);
+        coincidentOffsets(snap, state.ballCache, activeAnimUser, state.holedUsers, offsetByUser);
 
         const unitsPerPx =
           (2 * state.camPos.distanceTo(state.camTarget) * Math.tan((camera.fov * Math.PI) / 360)) /
@@ -928,15 +1042,16 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           shadow.visible = true;
           if (hat) hat.visible = true;
 
-          const off = isAnimating ? [0, 0] : (offsetByUser.get(player.userId) ?? [0, 0]);
+          const off = isAnimating ? NO_OFFSET : (offsetByUser.get(player.userId) ?? NO_OFFSET);
           const base =
             animUser === player.userId && animPos
               ? animPos
               : (pushedPos ?? state.ballCache.get(player.userId) ?? player.ball);
-          const px = base.x + off[0]!;
-          const pz = base.z + off[1]!;
+          const px = base.x + off[0];
+          const pz = base.z + off[1];
           const groundY = heightAt(course.hole, px, pz);
           const prevX = ball.position.x;
+          const prevY = ball.position.y;
           const prevZ = ball.position.z;
           // Cai da borda do morro com gravidade em vez de "teleportar" para o chão.
           // Saltos grandes (portal, buraco novo) continuam instantâneos.
@@ -946,10 +1061,12 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
             const v = fallSpeed + FALL_GRAVITY * dt;
             py = Math.max(py, ball.position.y - v * dt);
             ball.userData.fallSpeed = v;
+            falling = true;
           } else {
             ball.userData.fallSpeed = 0;
           }
           ball.position.set(px, py, pz);
+          if (px !== prevX || py !== prevY || pz !== prevZ) shadowDirty = true;
           shadow.position.set(px, groundY + 0.032, pz);
           if (hat) {
             hat.position.set(px, py + BALL_RADIUS * 0.88, pz);
@@ -1005,26 +1122,29 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
           }
         });
 
+        if (countVisible(state.balls) !== shownBefore) shadowDirty = true;
+
         // Com todas as bolas no lugar, dobra as abas que atravessariam paredes,
         // obstáculos ou o chapéu vizinho.
         for (const [uid, hat] of state.ballHats) {
           if (!hat.visible) continue;
-          const neighbors: HatNeighbor[] = [];
+          let count = 0;
           for (const [otherId, other] of state.ballHats) {
             if (otherId === uid || !other.visible) continue;
-            neighbors.push({
-              x: other.position.x,
-              z: other.position.z,
-              bottomY: other.position.y - BALL_RADIUS * 1.88,
-            });
+            const neighbor = (hatNeighborPool[count++] ??= { x: 0, z: 0, bottomY: 0 });
+            neighbor.x = other.position.x;
+            neighbor.z = other.position.z;
+            neighbor.bottomY = other.position.y - BALL_RADIUS * 1.88;
           }
+          hatNeighbors.length = 0;
+          for (let i = 0; i < count; i++) hatNeighbors.push(hatNeighborPool[i]!);
           updateHatClearance(
             hat.userData.clearance as HatClearance,
             hat,
             course.hole,
             hat.position.y - BALL_RADIUS * 1.88,
             state.sweeperClock,
-            neighbors,
+            hatNeighbors,
           );
         }
 
@@ -1057,7 +1177,9 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       if (course?.flagGroup) {
         const wantLift = minDistToCup < 1.9 ? 1.15 : 0;
         const targetY = state.flagBaseY + wantLift;
-        course.flagGroup.position.y += (targetY - course.flagGroup.position.y) * Math.min(1, dt * 8);
+        const lift = targetY - course.flagGroup.position.y;
+        course.flagGroup.position.y += lift * Math.min(1, dt * 8);
+        if (Math.abs(lift) > 0.01) settling = true;
       }
 
       // 5. Câmera dinâmica (intro pan -> seguir bola -> zoom ao mirar -> overview toggle).
@@ -1140,6 +1262,13 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         const smooth = 1 - Math.exp(-dt * followRate);
         state.camTarget.lerp(desiredTarget, smooth);
         state.camPos.lerp(desiredPos, smooth);
+        if (
+          introAge < 1.2 ||
+          state.camPos.distanceToSquared(desiredPos) > CAMERA_REST_SQ ||
+          state.camTarget.distanceToSquared(desiredTarget) > CAMERA_REST_SQ
+        ) {
+          settling = true;
+        }
         camera.position.copy(state.camPos);
         camera.lookAt(state.camTarget);
         // Longe (visão geral em tela estreita), a névoa engoliria o campo.
@@ -1176,13 +1305,52 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         updatePreview(state, snap);
       }
 
+      if (course && firstShaders !== 'ready') {
+        if (firstShaders === 'pending') {
+          // Inclui mira e rastro, ainda invisíveis: senão o shader deles compila (e trava)
+          // bem na primeira mira e na primeira tacada.
+          renderer.compile(scene, camera);
+          firstShaders = 'compiling';
+          firstShadersAt = nowMs;
+        }
+        if (!shadersReady() && nowMs - firstShadersAt < FIRST_SHADERS_MAX_MS) return;
+        firstShaders = 'ready';
+        // A apresentação do buraco começa agora, que dá para ver.
+        course.builtAt = nowMs;
+        state.camTarget.set(course.hole.cup.pos.x, state.flagBaseY, course.hole.cup.pos.z);
+      }
+
+      // Bandeira, hélices e obstáculos também projetam sombra, mas a deles não
+      // precisa da taxa do monitor.
+      const hasObstacles = !!course && course.sweepers.length + course.movingWalls.length > 0;
+      if (shadowDirty || nowMs - shadowAt >= (hasObstacles ? OBSTACLE_SHADOW_MS : DECOR_SHADOW_MS)) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+        shadowAt = nowMs;
+      }
       renderer.render(scene, camera);
+
+      const busy =
+        settling ||
+        falling ||
+        state.anim !== null ||
+        state.animQueue.length > 0 ||
+        state.bursts.length > 0 ||
+        state.dragging ||
+        state.orbiting ||
+        gesture.active ||
+        state.keysHeld.size > 0 ||
+        store.cameraSpin !== 0;
+      motion = busy ? 'full' : course && obstacleInView(course) ? 'obstacles' : 'decor';
     };
+
+    const gesture = new TouchGesture();
 
     // Fora da tela o jogo não desenha nada: a GPU fica para a chamada.
     let onScreen = useJolfStore.getState().context?.visible !== false;
     if (onScreen) renderer.setAnimationLoop(renderFrame);
     const unsubscribeVisibility = useJolfStore.subscribe((s) => {
+      wake();
       const next = s.context?.visible !== false;
       if (next === onScreen) return;
       onScreen = next;
@@ -1192,7 +1360,6 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     });
 
     // --- Interação: mira por arrasto (botão esquerdo) + órbita (direito/fora da vez) + scroll zoom ---
-    const gesture = new TouchGesture();
     const clampZoom = (zoom: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 
     const canAim = (): { ball: Point2 } | null => {
@@ -1238,6 +1405,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     }
 
     const onDown = (e: PointerEvent) => {
+      wake();
       capture(e);
       if (e.pointerType === 'touch') {
         gesture.down(e.pointerId, e.clientX, e.clientY);
@@ -1354,6 +1522,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       state.camZoom = clampZoom(state.camZoom + e.deltaY * 0.0008);
+      wake();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1364,6 +1533,7 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
         return;
       }
       state.keysHeld.add(e.code);
+      wake();
     };
     const onKeyUp = (e: KeyboardEvent) => {
       state.keysHeld.delete(e.code);
@@ -1396,6 +1566,8 @@ export function GameCanvas({ previewCourseId }: { previewCourseId?: number } = {
       renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      if (upcoming) disposeCourse(upcoming.built);
+      if (retired) disposeCourse(retired);
       disposeScene(state);
       softDotTex?.dispose();
       envRT.dispose();
@@ -1426,32 +1598,52 @@ function disposeGroup(group: THREE.Object3D): void {
   for (const m of mats) m.dispose();
 }
 
+/** As outras texturas do campo ficam em cache e servem aos próximos buracos. */
+function disposeCourse(course: CourseScene): void {
+  disposeGroup(course.group);
+  for (const tex of course.boostTextures) tex.dispose();
+}
+
+function countVisible(meshes: Map<string, THREE.Object3D>): number {
+  let n = 0;
+  for (const mesh of meshes.values()) if (mesh.visible) n++;
+  return n;
+}
+
+/** Afasta em `out` as bolas no mesmo ponto (até 1 cm); chamada a cada quadro. */
 function coincidentOffsets(
   snap: JolfSnapshot,
   ballCache: Map<string, Point2>,
   animUser: string | null,
   holedUsers: Set<string>,
-): Map<string, [number, number]> {
-  const groups = new Map<string, string[]>();
+  out: Map<string, [number, number]>,
+): void {
+  out.clear();
+  const stacks = (p: JolfSnapshot['players'][number]) =>
+    p.userId !== animUser && !p.holedHole && !holedUsers.has(p.userId);
   for (const p of snap.players) {
-    if (p.userId === animUser || p.holedHole || holedUsers.has(p.userId)) continue;
+    if (!stacks(p)) continue;
     const pos = ballCache.get(p.userId) ?? p.ball;
-    const key = `${pos.x.toFixed(2)},${pos.z.toFixed(2)}`;
-    const arr = groups.get(key) ?? [];
-    arr.push(p.userId);
-    groups.set(key, arr);
+    const kx = Math.round(pos.x * 100);
+    const kz = Math.round(pos.z * 100);
+    let before = 0;
+    let together = 0;
+    let passed = false;
+    for (const q of snap.players) {
+      if (q === p) passed = true;
+      if (!stacks(q)) continue;
+      const other = ballCache.get(q.userId) ?? q.ball;
+      if (Math.round(other.x * 100) !== kx || Math.round(other.z * 100) !== kz) continue;
+      together++;
+      if (!passed) before++;
+    }
+    if (together > 1) out.set(p.userId, SEAT_OFFSETS[before % SEAT_OFFSETS.length]!);
   }
-  const out = new Map<string, [number, number]>();
-  for (const ids of groups.values()) {
-    if (ids.length < 2) continue;
-    ids.forEach((id, i) => out.set(id, SEAT_OFFSETS[i % SEAT_OFFSETS.length]!));
-  }
-  return out;
 }
 
 function disposeScene(state: {
   scene: THREE.Scene;
-  course: { group: THREE.Group } | null;
+  course: CourseScene | null;
   balls: Map<string, THREE.Mesh>;
   ballShadows: Map<string, THREE.Mesh>;
   ballHats: Map<string, THREE.Group>;
@@ -1480,7 +1672,7 @@ function disposeScene(state: {
   state.bursts = [];
   if (state.course) {
     state.scene.remove(state.course.group);
-    disposeGroup(state.course.group);
+    disposeCourse(state.course);
   }
   for (const mesh of state.balls.values()) {
     state.scene.remove(mesh);
@@ -1567,6 +1759,16 @@ function buildNameTagSprite(name: string, seatColor: number): THREE.Sprite | nul
   return sprite;
 }
 
+interface BallParts {
+  ball: THREE.Mesh;
+  shadow: THREE.Mesh;
+  hat: THREE.Group | null;
+  label: THREE.Sprite | null;
+  seat: number;
+  skin: string | undefined;
+  playerName: string | undefined;
+}
+
 function ensureBall(
   state: {
     scene: THREE.Scene;
@@ -1579,7 +1781,11 @@ function ensureBall(
   seat: number,
   skin?: string,
   playerName?: string,
-): { ball: THREE.Mesh; shadow: THREE.Mesh; hat: THREE.Group | null; label: THREE.Sprite | null } {
+): BallParts {
+  // Roda a cada quadro para cada bola: só refaz quando o jogador muda de visual.
+  const known = state.balls.get(userId)?.userData.parts as BallParts | undefined;
+  if (known && known.seat === seat && known.skin === skin && known.playerName === playerName) return known;
+
   const seatColor = SEAT_COLORS[seat % SEAT_COLORS.length]!;
   const cos = parseBallCosmetics(skin);
   const accentHex = resolveAccentHex(cos.color, seatColor);
@@ -1656,7 +1862,9 @@ function ensureBall(
     }
   }
 
-  return { ball, shadow, hat, label };
+  const parts: BallParts = { ball, shadow, hat, label, seat, skin, playerName };
+  ball.userData.parts = parts;
+  return parts;
 }
 
 const burstTexCache = new Map<string, THREE.Texture>();
@@ -1695,7 +1903,9 @@ function pointToSegDist(px: number, pz: number, ax: number, az: number, bx: numb
   const len2 = dx * dx + dz * dz;
   let t = len2 === 0 ? 0 : ((px - ax) * dx + (pz - az) * dz) / len2;
   t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+  const ox = px - (ax + dx * t);
+  const oz = pz - (az + dz * t);
+  return Math.sqrt(ox * ox + oz * oz);
 }
 
 const _previewColA = new THREE.Color();
@@ -1718,7 +1928,8 @@ function updatePreview(
     state.previewVisible = false;
     return;
   }
-  const me = snap.players.find((p) => p.userId === store.context?.userId);
+  let me: JolfSnapshot['players'][number] | undefined;
+  for (const p of snap.players) if (p.userId === store.context?.userId) me = p;
   if (!me) return;
   const angleRad = state.aimAngle;
   if (angleRad === undefined) return;

@@ -1,8 +1,32 @@
 import * as THREE from 'three';
 
+/** Não mudam o desenho: identidade, contadores e dados soltos. */
+const KEY_IGNORED = new Set(['uuid', 'name', 'version', 'userData', '_listeners']);
+
+/**
+ * Assinatura do que o material desenha. Peças montadas em laço criam um material
+ * por cópia (pérolas da coroa, portais, areia); com a mesma assinatura elas cabem
+ * na mesma malha. Material com shader próprio só é igual a si mesmo.
+ */
+export function materialKey(mat: THREE.Material): string {
+  if (Object.hasOwn(mat, 'onBeforeCompile') || Object.hasOwn(mat, 'customProgramCacheKey')) return mat.uuid;
+  const parts: string[] = [];
+  for (const [name, value] of Object.entries(mat) as [string, unknown][]) {
+    if (KEY_IGNORED.has(name)) continue;
+    let text: string;
+    if (value instanceof THREE.Texture) text = value.uuid;
+    else if (value instanceof THREE.Color || value instanceof THREE.Vector2 || value instanceof THREE.Euler) {
+      text = value.toArray().join();
+    } else if (typeof value === 'object' && value !== null) text = JSON.stringify(value);
+    else text = String(value);
+    parts.push(`${name}=${text}`);
+  }
+  return parts.join('|');
+}
+
 /**
  * Junta todas as malhas estáticas e opacas de `root` em uma malha por
- * (material, sombra). A cena é montada com centenas de peças pequenas (blocos,
+ * (material igual, sombra). A cena é montada com centenas de peças pequenas (blocos,
  * paredes, postes); em GPU integrada o gargalo é o nº de draw calls, não o de
  * triângulos, e cada peça ainda era redesenhada no passe de sombra.
  *
@@ -20,6 +44,12 @@ export function batchStaticMeshes(root: THREE.Group, dynamic: ReadonlySet<THREE.
     indexCount: number;
   }
   const buckets = new Map<string, Bucket>();
+  const keys = new Map<THREE.Material, string>();
+  const keyOf = (mat: THREE.Material): string => {
+    let key = keys.get(mat);
+    if (key === undefined) keys.set(mat, (key = materialKey(mat)));
+    return key;
+  };
   const batched: THREE.Mesh[] = [];
 
   root.updateMatrixWorld(true);
@@ -43,7 +73,7 @@ export function batchStaticMeshes(root: THREE.Group, dynamic: ReadonlySet<THREE.
             : [{ start: 0, count: total, mat: mats[0]! }];
         const matrix = toRoot.clone().multiply(mesh.matrixWorld);
         for (const r of ranges) {
-          const key = `${r.mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
+          const key = `${keyOf(r.mat)}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
           let bucket = buckets.get(key);
           if (!bucket) {
             bucket = {

@@ -27,6 +27,11 @@ describe('buildCourse', () => {
       const scene = buildCourse(buildBlueprintHole(COURSES_100[i]!).hole);
       const meshes = countMeshes(scene.group);
       expect(meshes, `fase ${i + 1}: ${meshes} malhas`).toBeLessThan(200);
+      scene.group.traverse((o) => {
+        const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+        // Senão o three desenha duas vezes e recalcula o shader em todo quadro.
+        if (mat?.transparent && mat.side === THREE.DoubleSide) expect(mat.forceSinglePass).toBe(true);
+      });
     }
   });
 });

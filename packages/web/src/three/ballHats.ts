@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { batchStaticMeshes } from './batchStatic';
 
 const hatTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -1450,6 +1451,13 @@ export function buildBallHat(hatId: string, accentHex: number): THREE.Group | nu
       obj.receiveShadow = true;
     }
   });
+
+  // Um chapéu tem dezenas de peças; juntas por material, viram poucas malhas.
+  const animated = [g.userData.propeller, g.userData.haloSparkles, g.userData.flameGroup].filter(
+    (part): part is THREE.Group => part instanceof THREE.Group,
+  );
+  for (const part of animated) batchStaticMeshes(part, new Set());
+  batchStaticMeshes(g, new Set(animated));
 
   return g;
 }

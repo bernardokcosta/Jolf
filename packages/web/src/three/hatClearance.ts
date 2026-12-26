@@ -70,7 +70,8 @@ export function collectHatPlanes(
   const add = (cx: number, cz: number, radius: number, topY: number): void => {
     const dx = x - cx;
     const dz = z - cz;
-    const dist = Math.hypot(dx, dz);
+    // Roda dezenas de vezes por quadro, e o Math.hypot aloca a cada chamada.
+    const dist = Math.sqrt(dx * dx + dz * dz);
     if (dist < 1e-4) return;
     // Peça mais baixa que o chapéu: o plano recua aos poucos, sem salto visível.
     const relax = Math.max(0, hatY - (topY - 0.1)) * 4;

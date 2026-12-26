@@ -79,6 +79,7 @@ export function buildContactShade(hole: Hole, floorRects: readonly Rect[], wallT
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
     }),
   );
   mesh.renderOrder = -1;

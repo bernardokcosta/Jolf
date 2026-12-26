@@ -188,3 +188,12 @@
 - **Som pelo Veyvox:** efeitos e música saem no dispositivo escolhido lá.
 - **Corrigido:** surdo, volume e idioma trocados no Veyvox durante a partida não chegavam ao jogo; sair podia disparar a reconexão automática.
 - **Verificado em emulação** (host simulado com a CSP e o sandbox da 1.18.4, Chrome): falta conferir num celular e num Veyvox de verdade.
+
+## Desempenho dentro da chamada (2026-12-25, v0.6.1, pedido manual do usuário)
+
+- **Parado:** 30 quadros/s só com enfeite e pelo menos 60 com obstáculo à vista (`framePacing.ts`); taxa cheia ao mirar, girar a câmera ou rolar a bola. CPU da página de 101% para 22% de um núcleo.
+- **Cena:** mapa de sombras refeito só quando preciso, materiais iguais numa malha só e peças planas em uma passada. Mirando, 211 desenhos viraram 67.
+- **Troca de buraco:** o próximo campo é montado e compilado na pausa que fecha o atual; pior quadro de 167 para 32 ms. Texturas de turbo e portal não vazam mais.
+- **Abertura:** texturas geradas em fatias, com os mesmos pixels; primeiro campo de 1,6 para 1,2 s.
+- **Medição:** `scripts/perf` (Veyvox de mentira, tabela de antes e depois, comparação de imagem e partida inteira).
+- **Verificado em emulação:** falta conferir num celular e numa chamada de verdade. Em CPU 4x mais lenta, o p99 da troca de buraco ainda piorou (25 para 46 ms).
